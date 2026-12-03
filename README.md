@@ -15,7 +15,7 @@ SpreadsheetBench 2 is a benchmark for evaluating agents on end-to-end business s
 
 ## 📢 News
 
-- **2026-12** 🤝 We launched **SpreadsheetBench 2 Verified** in collaboration with Ant Group and Aptura AI. Extract the Verified release to `INPUT_DATA/spreadsheetbench-2-verified/`. See the [setup and evaluation guide](#1-download-and-extract-the-data-manually).
+- **2026-12** 🤝 We launched **SpreadsheetBench 2 Verified** in collaboration with Ant Group and Aptura AI. See the [blog post](https://spreadsheetbench.github.io/blog/spreadsheetbench-2-verified/) for details.
 - **2026-12** 🛠️ We refactored the **SpreadsheetBench 2** repository to use Harbor's task format for benchmark evaluations.
 - **2026-9**: 🎉SpreadsheetBench 2 has been accepted by Neurips 2026!
 - **2026-6**: 🔥Released the SpreadsheetBench 2 dataset, paper, and code.
