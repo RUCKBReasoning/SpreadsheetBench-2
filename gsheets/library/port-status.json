@@ -1,0 +1,620 @@
+{
+  "generatedAt": "2026-10-30T13:36:19+00:00",
+  "functions": [
+    {
+      "excel": "AGGREGATE",
+      "via": "library",
+      "port": "tested",
+      "target": "AGGREGATE",
+      "tests": {
+        "passed": 24,
+        "failed": 0
+      },
+      "source": [
+        "microsoft-docs"
+      ],
+      "note": "library/functions/AGGREGATE.js"
+    },
+    {
+      "excel": "AMORDEGRC",
+      "via": "library",
+      "port": "tested",
+      "target": "AMORDEGRC",
+      "tests": {
+        "passed": 8,
+        "failed": 0
+      },
+      "source": [
+        "ecma-376:18.17.7.7",
+        "excel-fitted"
+      ],
+      "note": "library/functions/AMORDEGRC.js"
+    },
+    {
+      "excel": "ARRAYTOTEXT",
+      "via": "library",
+      "port": "tested",
+      "target": "ARRAYTOTEXT",
+      "tests": {
+        "passed": 5,
+        "failed": 0
+      },
+      "source": [
+        "microsoft-docs",
+        "excel-fitted"
+      ],
+      "note": "library/functions/ARRAYTOTEXT.js"
+    },
+    {
+      "excel": "BAHTTEXT",
+      "via": "library",
+      "port": "tested",
+      "target": "XL_BAHTTEXT",
+      "tests": {
+        "passed": 10,
+        "failed": 0
+      },
+      "source": [
+        "ecma-376:18.17.7.22",
+        "excel-fitted"
+      ],
+      "note": "library/functions/XL_BAHTTEXT.js"
+    },
+    {
+      "excel": "BESSELI",
+      "via": "library",
+      "port": "tested",
+      "target": "BESSELI",
+      "tests": {
+        "passed": 2,
+        "failed": 0
+      },
+      "source": [
+        "ecma-376:18.17.7.23"
+      ],
+      "note": "library/functions/BESSELI.js"
+    },
+    {
+      "excel": "BESSELJ",
+      "via": "library",
+      "port": "tested",
+      "target": "BESSELJ",
+      "tests": {
+        "passed": 4,
+        "failed": 0
+      },
+      "source": [
+        "ecma-376:18.17.7.24"
+      ],
+      "note": "library/functions/BESSELJ.js"
+    },
+    {
+      "excel": "BESSELK",
+      "via": "library",
+      "port": "tested",
+      "target": "BESSELK",
+      "tests": {
+        "passed": 3,
+        "failed": 0
+      },
+      "source": [
+        "ecma-376:18.17.7.25"
+      ],
+      "note": "library/functions/BESSELK.js"
+    },
+    {
+      "excel": "BESSELY",
+      "via": "library",
+      "port": "tested",
+      "target": "BESSELY",
+      "tests": {
+        "passed": 4,
+        "failed": 0
+      },
+      "source": [
+        "ecma-376:18.17.7.26"
+      ],
+      "note": "library/functions/BESSELY.js"
+    },
+    {
+      "excel": "DBCS",
+      "via": "library",
+      "port": "tested",
+      "target": "DBCS",
+      "tests": {
+        "passed": 1,
+        "failed": 0
+      },
+      "source": [
+        "microsoft-docs",
+        "unicode"
+      ],
+      "note": "library/functions/DBCS.js"
+    },
+    {
+      "excel": "DROP",
+      "via": "library",
+      "port": "tested",
+      "target": "DROP",
+      "tests": {
+        "passed": 3,
+        "failed": 0
+      },
+      "source": [
+        "microsoft-docs"
+      ],
+      "note": "library/functions/DROP.js"
+    },
+    {
+      "excel": "EUROCONVERT",
+      "via": "library",
+      "port": "tested",
+      "target": "EUROCONVERT",
+      "tests": {
+        "passed": 6,
+        "failed": 0
+      },
+      "source": [
+        "microsoft-docs"
+      ],
+      "note": "library/functions/EUROCONVERT.js"
+    },
+    {
+      "excel": "EXPAND",
+      "via": "library",
+      "port": "tested",
+      "target": "EXPAND",
+      "tests": {
+        "passed": 2,
+        "failed": 0
+      },
+      "source": [
+        "microsoft-docs"
+      ],
+      "note": "library/functions/EXPAND.js"
+    },
+    {
+      "excel": "FORECAST.ETS",
+      "via": "library",
+      "port": "implemented",
+      "target": "FORECAST_ETS",
+      "tests": {
+        "passed": 0,
+        "failed": 0
+      },
+      "source": [
+        "excel-fitted"
+      ],
+      "note": "library/functions/FORECAST_ETS.js"
+    },
+    {
+      "excel": "FORECAST.ETS.CONFINT",
+      "via": "library",
+      "port": "implemented",
+      "target": "FORECAST_ETS_CONFINT",
+      "tests": {
+        "passed": 0,
+        "failed": 0
+      },
+      "source": [
+        "excel-fitted"
+      ],
+      "note": "library/functions/FORECAST_ETS_CONFINT.js"
+    },
+    {
+      "excel": "FORECAST.ETS.SEASONALITY",
+      "via": "library",
+      "port": "implemented",
+      "target": "FORECAST_ETS_SEASONALITY",
+      "tests": {
+        "passed": 0,
+        "failed": 0
+      },
+      "source": [
+        "excel-fitted"
+      ],
+      "note": "library/functions/FORECAST_ETS_SEASONALITY.js"
+    },
+    {
+      "excel": "FORECAST.ETS.STAT",
+      "via": "library",
+      "port": "implemented",
+      "target": "FORECAST_ETS_STAT",
+      "tests": {
+        "passed": 0,
+        "failed": 0
+      },
+      "source": [
+        "excel-fitted"
+      ],
+      "note": "library/functions/FORECAST_ETS_STAT.js"
+    },
+    {
+      "excel": "JIS",
+      "via": "library",
+      "port": "tested",
+      "target": "JIS",
+      "tests": {
+        "passed": 3,
+        "failed": 0
+      },
+      "source": [
+        "ecma-376:18.17.7.187",
+        "unicode"
+      ],
+      "note": "library/functions/JIS.js"
+    },
+    {
+      "excel": "NUMBERVALUE",
+      "via": "library",
+      "port": "tested",
+      "target": "NUMBERVALUE",
+      "tests": {
+        "passed": 7,
+        "failed": 0
+      },
+      "source": [
+        "microsoft-docs"
+      ],
+      "note": "library/functions/NUMBERVALUE.js"
+    },
+    {
+      "excel": "ODDFPRICE",
+      "via": "library",
+      "port": "tested",
+      "target": "ODDFPRICE",
+      "tests": {
+        "passed": 12,
+        "failed": 0
+      },
+      "source": [
+        "ecma-376:18.17.7.241",
+        "excel-fitted"
+      ],
+      "note": "library/functions/ODDFPRICE.js"
+    },
+    {
+      "excel": "ODDFYIELD",
+      "via": "library",
+      "port": "tested",
+      "target": "ODDFYIELD",
+      "tests": {
+        "passed": 3,
+        "failed": 0
+      },
+      "source": [
+        "ecma-376:18.17.7.242",
+        "excel-fitted"
+      ],
+      "note": "library/functions/ODDFYIELD.js"
+    },
+    {
+      "excel": "ODDLPRICE",
+      "via": "library",
+      "port": "tested",
+      "target": "ODDLPRICE",
+      "tests": {
+        "passed": 8,
+        "failed": 0
+      },
+      "source": [
+        "ecma-376:18.17.7.243",
+        "excel-fitted"
+      ],
+      "note": "library/functions/ODDLPRICE.js"
+    },
+    {
+      "excel": "ODDLYIELD",
+      "via": "library",
+      "port": "tested",
+      "target": "ODDLYIELD",
+      "tests": {
+        "passed": 3,
+        "failed": 0
+      },
+      "source": [
+        "ecma-376:18.17.7.244",
+        "excel-fitted"
+      ],
+      "note": "library/functions/ODDLYIELD.js"
+    },
+    {
+      "excel": "PERCENTOF",
+      "via": "library",
+      "port": "tested",
+      "target": "PERCENTOF",
+      "tests": {
+        "passed": 2,
+        "failed": 0
+      },
+      "source": [
+        "microsoft-docs"
+      ],
+      "note": "library/functions/PERCENTOF.js"
+    },
+    {
+      "excel": "PHONETIC",
+      "via": "library",
+      "port": "tested",
+      "target": "PHONETIC",
+      "tests": {
+        "passed": 2,
+        "failed": 0
+      },
+      "source": [
+        "ecma-376:18.17.7.251",
+        "excel-fitted"
+      ],
+      "note": "library/functions/PHONETIC.js"
+    },
+    {
+      "excel": "SORTBY",
+      "via": "library",
+      "port": "tested",
+      "target": "SORTBY",
+      "tests": {
+        "passed": 3,
+        "failed": 0
+      },
+      "source": [
+        "microsoft-docs"
+      ],
+      "note": "library/functions/SORTBY.js"
+    },
+    {
+      "excel": "TAKE",
+      "via": "library",
+      "port": "tested",
+      "target": "TAKE",
+      "tests": {
+        "passed": 5,
+        "failed": 0
+      },
+      "source": [
+        "microsoft-docs"
+      ],
+      "note": "library/functions/TAKE.js"
+    },
+    {
+      "excel": "TEXTAFTER",
+      "via": "library",
+      "port": "tested",
+      "target": "TEXTAFTER",
+      "tests": {
+        "passed": 4,
+        "failed": 0
+      },
+      "source": [
+        "microsoft-docs"
+      ],
+      "note": "library/functions/TEXTAFTER.js"
+    },
+    {
+      "excel": "TEXTBEFORE",
+      "via": "library",
+      "port": "tested",
+      "target": "TEXTBEFORE",
+      "tests": {
+        "passed": 9,
+        "failed": 0
+      },
+      "source": [
+        "microsoft-docs"
+      ],
+      "note": "library/functions/TEXTBEFORE.js"
+    },
+    {
+      "excel": "TEXTSPLIT",
+      "via": "library",
+      "port": "tested",
+      "target": "TEXTSPLIT",
+      "tests": {
+        "passed": 5,
+        "failed": 0
+      },
+      "source": [
+        "microsoft-docs"
+      ],
+      "note": "library/functions/TEXTSPLIT.js"
+    },
+    {
+      "excel": "TRIMRANGE",
+      "via": "library",
+      "port": "tested",
+      "target": "TRIMRANGE",
+      "tests": {
+        "passed": 5,
+        "failed": 0
+      },
+      "source": [
+        "microsoft-docs",
+        "excel-fitted"
+      ],
+      "note": "library/functions/TRIMRANGE.js"
+    },
+    {
+      "excel": "VALUETOTEXT",
+      "via": "library",
+      "port": "tested",
+      "target": "VALUETOTEXT",
+      "tests": {
+        "passed": 20,
+        "failed": 0
+      },
+      "source": [
+        "microsoft-docs",
+        "excel-fitted"
+      ],
+      "note": "library/functions/VALUETOTEXT.js"
+    },
+    {
+      "excel": "WEBSERVICE",
+      "via": "library",
+      "port": "tested",
+      "target": "XL_WEBSERVICE",
+      "tests": {
+        "passed": 7,
+        "failed": 0
+      },
+      "source": [
+        "microsoft-docs"
+      ],
+      "note": "library/functions/XL_WEBSERVICE.js"
+    },
+    {
+      "excel": "TABLE",
+      "via": "library",
+      "port": "tested",
+      "target": "feature:datatables",
+      "tests": {
+        "passed": 10,
+        "failed": 0
+      },
+      "source": [
+        "microsoft-docs",
+        "excel-fitted"
+      ],
+      "note": "library/features/datatables.js"
+    },
+    {
+      "excel": "AREAS",
+      "via": "translator",
+      "port": "implemented",
+      "target": "CHOOSE, ROWS",
+      "source": [
+        "translator"
+      ],
+      "note": "AREAS((A1,B2:C3)) → 2; CHOOSE/IF over unions stay live; INDEX/OFFSET/INDIRECT → SIGN(ROWS(...))"
+    },
+    {
+      "excel": "CELL",
+      "via": "translator",
+      "port": "implemented",
+      "target": "CELL, ADDRESS",
+      "source": [
+        "translator"
+      ],
+      "note": "CELL(\"filename\"/other-sheet \"address\"/\"prefix\") rebuilt live from CELL(\"sheet\",ref); \"format\"/\"parentheses\"/\"protect\"/\"color\"/\"width\" from the xlsx"
+    },
+    {
+      "excel": "CONCAT",
+      "via": "translator",
+      "port": "implemented",
+      "target": "TEXTJOIN",
+      "source": [
+        "translator"
+      ],
+      "note": "CONCAT(a,...) → TEXTJOIN(\"\",FALSE,a,...)"
+    },
+    {
+      "excel": "ECMA.CEILING",
+      "via": "translator",
+      "port": "implemented",
+      "target": "CEILING.MATH",
+      "source": [
+        "translator"
+      ],
+      "note": "ECMA.CEILING → CEILING.MATH"
+    },
+    {
+      "excel": "FIELDVALUE",
+      "via": "translator",
+      "port": "implemented",
+      "target": "SWITCH, NA",
+      "source": [
+        "translator"
+      ],
+      "note": "FIELDVALUE(A1,\"Price\") → the field's value stored in the xlsx (a snapshot: no refresh); a computed field name → SWITCH over the entity's fields; #FIELD! → NA()"
+    },
+    {
+      "excel": "FILTER",
+      "via": "translator",
+      "port": "implemented",
+      "target": "FILTER",
+      "source": [
+        "translator"
+      ],
+      "note": "FILTER(a,inc,e) → IFNA(FILTER(a,inc),e)"
+    },
+    {
+      "excel": "GROUPBY",
+      "via": "translator",
+      "port": "implemented",
+      "target": "LET, MAP, MAKEARRAY, SORT, UNIQUE, FILTER",
+      "source": [
+        "translator"
+      ],
+      "note": "GROUPBY(...) → one ARRAYFORMULA(LET(...)) with Excel's grouping, totals and sort order; named functions and LAMBDA"
+    },
+    {
+      "excel": "ISOMITTED",
+      "via": "translator",
+      "port": "implemented",
+      "target": "LAMBDA",
+      "source": [
+        "translator"
+      ],
+      "note": "ISOMITTED(p) → TRUE/FALSE from each call's arguments; defined-name and LET-bound LAMBDAs inlined at the call, [optional] parameters passed as empty arguments"
+    },
+    {
+      "excel": "PIVOTBY",
+      "via": "translator",
+      "port": "implemented",
+      "target": "LET, MAP, MAKEARRAY, SORT, UNIQUE, FILTER",
+      "source": [
+        "translator"
+      ],
+      "note": "PIVOTBY(...) → one ARRAYFORMULA(LET(...)) with Excel's layout, totals, sort order and relative_to; named functions and LAMBDA"
+    },
+    {
+      "excel": "RANDARRAY",
+      "via": "translator",
+      "port": "implemented",
+      "target": "RANDARRAY",
+      "source": [
+        "translator"
+      ],
+      "note": "min/max/whole_number → arithmetic on RANDARRAY(r,c)"
+    },
+    {
+      "excel": "REGEXTEST",
+      "via": "translator",
+      "port": "implemented",
+      "target": "REGEXMATCH",
+      "source": [
+        "translator"
+      ],
+      "note": "REGEXTEST(t,p,1) → REGEXMATCH(t&\"\",\"(?i)\"&p)"
+    },
+    {
+      "excel": "SORT",
+      "via": "translator",
+      "port": "implemented",
+      "target": "SORT",
+      "source": [
+        "translator"
+      ],
+      "note": "SORT(a,i,±1,by_col) → SORT(a,i,TRUE|FALSE), TRANSPOSE-wrapped for by_col"
+    },
+    {
+      "excel": "TRANSLATE",
+      "via": "translator",
+      "port": "implemented",
+      "target": "GOOGLETRANSLATE",
+      "source": [
+        "translator"
+      ],
+      "note": "TRANSLATE → GOOGLETRANSLATE"
+    },
+    {
+      "excel": "USDOLLAR",
+      "via": "translator",
+      "port": "implemented",
+      "target": "DOLLAR",
+      "source": [
+        "translator"
+      ],
+      "note": "USDOLLAR → DOLLAR (uses the spreadsheet's currency)"
+    }
+  ]
+}

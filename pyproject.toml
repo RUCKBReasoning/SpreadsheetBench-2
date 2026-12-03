@@ -1,0 +1,30 @@
+[project]
+name = "ssb-v2"
+version = "0.1.0"
+description = "Harbor tasks and runs for SpreadsheetBench 2"
+requires-python = ">=3.13"
+dependencies = [
+    "harbor[e2b]==0.25.0",
+    "openpyxl==3.1.5",
+    "pyyaml>=6",
+    # Google Sheets runs (gsheets/): the API client and the project's own OAuth login
+    "google-api-python-client>=2.150",
+    "google-auth>=2.35",
+    "google-auth-oauthlib>=1.2",
+    # the recalc's progress output (evaluation/open_spreadsheet.py)
+    "tqdm>=4.66",
+]
+
+[project.optional-dependencies]
+# desktop Excel as the reference engine of the Sheets pipeline (gsheets/engine, Windows only): uv sync --extra excel
+excel = ["pywin32>=306; sys_platform == 'win32'"]
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    # gsheets/tests/private_shim: only for the local parity test against the private grader
+    "protobuf>=5",
+]
+
+[tool.uv]
+package = false

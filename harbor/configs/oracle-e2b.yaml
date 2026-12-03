@@ -1,0 +1,17 @@
+# Oracle on E2B: the solution picked by --ae SOLUTION=<name> (default: formulas), graded by the real verifier.
+#
+#   PYTHONPATH=harbor uv run --env-file .env harbor run -c harbor/configs/oracle-e2b.yaml -y \
+#       [--ae SOLUTION=edits|unchanged|blank-tables|swap-tables] [--job-name oracle-<solution>]
+#
+# edits must score 1 on every task; formulas also, except where the golden's answer includes typed values.
+# unchanged, blank-tables and swap-tables must score 0.
+job_name: oracle-formulas
+jobs_dir: jobs
+n_attempts: 1
+n_concurrent_trials: 100
+environment:
+  import_path: ssb_e2b:SSBE2BEnvironment
+datasets:
+- path: tasks
+agents:
+- name: oracle

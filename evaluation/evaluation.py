@@ -2,16 +2,25 @@
 import os
 import re
 import json
+import zipfile
 import datetime
 import openpyxl
+from openpyxl.formula import Tokenizer
+from openpyxl.formula.tokenizer import Token, TokenizerError
+from openpyxl.utils.datetime import to_excel
 import argparse
 from tqdm import tqdm
+from root_failures import _formula as formula_text, _references as formula_references
+from root_failures import root_failures as find_root_failures, summary as root_summary
+from collections import Counter
 from concurrent.futures import ProcessPoolExecutor, as_completed
-from functools import partial
+from decimal import Decimal
+from functools import lru_cache, partial
 
 
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), os.pardir))
-DATA_ROOT = os.path.join(PROJECT_ROOT, "data")
+DATA_ROOT = os.path.abspath(os.environ.get("SSB_DATA_ROOT") or
+                            os.path.join(PROJECT_ROOT, "INPUT_DATA", "spreadsheetbench-2-verified"))
 
 
 def datetime_to_float(dt):
@@ -31,8 +40,13 @@ def transform_value(v):
         try:
             v = round(float(v), 2)
         except ValueError:
-            pass
+            # A whitespace-only cell is an empty cell. strip() also removes non-breaking spaces (\xa0).
+            if not v.strip():
+                v = None
     return v
+
+
+_ZERO_ABSOLUTE_TOLERANCE = 1e-6
 
 
 def compare_cell_value(v1, v2, tolerance=0.01):
@@ -60,13 +74,30 @@ def compare_cell_value(v1, v2, tolerance=0.01):
     if _is_not_meaningful(v1) and _is_not_meaningful(v2):
         return True
 
+    # A boolean only equals the same boolean: Python's True == 1 and False == 0 are not spreadsheet equalities.
+    if isinstance(v1, bool) or isinstance(v2, bool):
+        return type(v1) is type(v2) and v1 == v2
+
+    # A number in a date-formatted cell reads back as a datetime: compare it as the serial number Excel stores
+    # (openpyxl's conversion, which knows Excel's fictitious 1900-02-29). Only the display differs.
+    def _serial(v, other):
+        if isinstance(v, (datetime.datetime, datetime.date)) and isinstance(other, (int, float)) and not isinstance(other, bool):
+            return to_excel(v)
+        return v
+    v1, v2 = _serial(v1, v2), _serial(v2, v1)
+
     # For two numeric values, compare on raw values with tolerance only —
     # skip rounding to avoid boundary artifacts (e.g. -0.105 vs -0.10500000000000001)
     if isinstance(v1, (int, float)) and isinstance(v2, (int, float)):
         if v1 == v2:
             return True
+        # Both effectively zero: circular/iterative recalc settles "should be 0"
+        # cells (e.g. net change in cash) at tiny opposite-sign residuals that
+        # differ wildly in *relative* terms but are numerically zero. Treat equal.
+        if abs(v1) < _ZERO_ABSOLUTE_TOLERANCE and abs(v2) < _ZERO_ABSOLUTE_TOLERANCE:
+            return True
         if v1 == 0 or v2 == 0:
-            return abs(v1 - v2) <= tolerance
+            return abs(v1 - v2) <= _ZERO_ABSOLUTE_TOLERANCE
         return abs(v1 - v2) / max(abs(v1), abs(v2)) <= tolerance
 
     # transform_value rounds and normalizes types — needed for string-encoded
@@ -90,13 +121,19 @@ def compare_cell_value(v1, v2, tolerance=0.01):
     # Formula strings: compare case-insensitively (Excel function names are case-insensitive)
     if isinstance(v1, str) and isinstance(v2, str) and v1.startswith('=') and v2.startswith('='):
         return v1.replace('$', '').upper() == v2.replace('$', '').upper()
+    # Non-formula text: ignore cosmetic whitespace — leading/trailing spaces and
+    # non-breaking spaces (\xa0) vs regular spaces. These come from label cleanup
+    # and don't change meaning, so an agent that tidies a messy label shouldn't be
+    # penalised. (\s in a Python str regex matches \xa0 and other Unicode spaces.)
+    if isinstance(v1, str) and isinstance(v2, str):
+        return re.sub(r'\s+', ' ', v1).strip() == re.sub(r'\s+', ' ', v2).strip()
     # Numeric type: check 1% tolerance
     if isinstance(v1, (int, float)) and isinstance(v2, (int, float)):
         if v1 == 0 and v2 == 0:
             return True
         if v1 == 0 or v2 == 0:
             # Use absolute error when one value is 0
-            return abs(v1 - v2) <= tolerance
+            return abs(v1 - v2) <= _ZERO_ABSOLUTE_TOLERANCE
         # Use relative error
         relative_error = abs(v1 - v2) / max(abs(v1), abs(v2))
         return relative_error <= tolerance
@@ -185,6 +222,92 @@ def compare_cell_formula(cell1, cell2) -> bool:
     return compare_cell_value(f1, f2)
 
 
+@lru_cache(maxsize=16384)
+def _numeric_formula_literals(formula):
+    """Count numeric operands, treating percent and decimal spellings alike."""
+    try:
+        tokens = Tokenizer(formula).items
+    except TokenizerError:
+        return None
+    literals = Counter()
+    for index, token in enumerate(tokens):
+        if token.type != Token.OPERAND or token.subtype != Token.NUMBER:
+            continue
+        number = Decimal(token.value)
+        for suffix in tokens[index + 1:]:
+            if suffix.type != Token.OP_POST or suffix.value != '%':
+                break
+            number /= 100
+        literals[number] += 1
+    return literals
+
+
+@lru_cache(maxsize=16384)
+def _has_cell_reference(formula):
+    return next(formula_references(formula, '', {}), None) is not None
+
+
+def _embedded_modification_failure(original, golden, output, golden_value, output_value):
+    """Return the failed criterion for one seeded Embedded Hardcodes cell."""
+    expected = formula_text(golden.value)
+    actual = formula_text(output.value)
+    if expected is None and actual is None:
+        return None if compare_cell_formula(golden, output) else 'formula'
+    if not compare_cell_value(golden_value, output_value):
+        return 'value'
+    if expected is None:
+        return None  # A formula can supply the value of a golden constant.
+    if actual is None:
+        return 'formula'
+
+    before = formula_text(original.value)
+    if before and compare_cell_formula(original, output):
+        return 'formula'
+    if compare_cell_formula(golden, output):
+        return None  # The value matched and the input formula changed.
+    if _has_cell_reference(expected) and not _has_cell_reference(actual):
+        return 'formula'
+    if before:
+        prior = _numeric_formula_literals(before)
+        wanted = _numeric_formula_literals(expected)
+        submitted = _numeric_formula_literals(actual)
+        if prior is None or wanted is None or submitted is None:
+            return 'formula'
+        if any(submitted[number] > wanted[number] for number in prior - wanted):
+            return 'formula'
+    return None
+
+
+def _anchored(formula):
+    """A formula as compared WITH its $ anchors: case and the legacy =+ prefix ignored, as compare_cell_formula does."""
+    f = formula.upper()
+    return '=' + f[2:] if f.startswith('=+') else f
+
+
+def _differs_in_anchors_only(cell1, cell2) -> bool:
+    """Both cells hold formulas that are the same once $ is ignored, but anchored differently."""
+    f1, f2 = cell1.value, cell2.value
+    return (isinstance(f1, str) and isinstance(f2, str) and f1.startswith('=') and f2.startswith('=')
+            and compare_cell_formula(cell1, cell2) and _anchored(f1) != _anchored(f2))
+
+
+def comparison_mode(data):
+    """(with_font_color, with_formula, with_anchors) for a Debugging row. Prefer the explicit ``excel_bug`` field;
+    the public dataset has none, so fall back to the INPUT filename, whose spelling varies there
+    ('Embedded Hardcode(s)', 'Relative vs Absolute References' / '... DIfference')."""
+    bug = data.get('excel_bug')
+    if bug:
+        return (bug == 'Inconsistent Color Coding', bug == 'Embedded Hardcodes',
+                bug == 'Relative vs. Absolute References')
+    name = os.path.basename(data.get('spreadsheet_path', '')).lower().replace('_', ' ')
+    return 'color coding' in name, 'hardcode' in name, 'relative vs' in name
+
+
+def _same_anchors(cell1, cell2) -> bool:
+    f1, f2 = cell1.value, cell2.value
+    return isinstance(f1, str) and isinstance(f2, str) and _anchored(f1) == _anchored(f2)
+
+
 def parse_answer_position(answer_position):
     """Parse answer_position string, handling sheet names with commas (e.g., "'ACC,Dil'!B2:K52")."""
     result, current, in_quote = [], "", False
@@ -269,6 +392,151 @@ def _has_excel_error(cell):
     return isinstance(v, str) and v in _EXCEL_ERRORS
 
 
+def _expand_datatable_ref(ref):
+    """Expand a data-table body ref (e.g. 'E136:I140') to the full block — one row
+    up and one column left — to include the corner formula cell (e.g. D135) and the
+    row/column input headers, which are all part of the data table."""
+    try:
+        a, b = str(ref).split(":")
+        ma = re.match(r"([A-Z]+)(\d+)", a)
+        mb = re.match(r"([A-Z]+)(\d+)", b)
+        c1, r1 = col_name2num(ma.group(1)), int(ma.group(2))
+        c2, r2 = col_name2num(mb.group(1)), int(mb.group(2))
+        c1, r1 = max(1, c1 - 1), max(1, r1 - 1)
+        return set(generate_cell_names(f"{col_num2name(c1)}{r1}:{col_num2name(c2)}{r2}"))
+    except Exception:
+        return set(generate_cell_names(str(ref)))
+
+
+def _datatable_cell_set(ws):
+    """Set of cell coords covered by Excel data tables on a (formula-level) sheet
+    (the full block per :func:`_expand_datatable_ref`). Detection only."""
+    if ws is None:
+        return frozenset()
+    covered = set()
+    for row in ws.iter_rows():
+        for cell in row:
+            if type(cell.value).__name__ == "DataTableFormula" and getattr(cell.value, "ref", None):
+                covered |= _expand_datatable_ref(cell.value.ref)
+    return frozenset(covered)
+
+
+class _ValueCell:
+    __slots__ = ("value",)
+
+    def __init__(self, value):
+        self.value = value
+
+
+class _ValuesSheet:
+    def __init__(self, title, values):
+        self.title, self._values = title, values
+
+    def __getitem__(self, name):
+        return _ValueCell(self._values.get(name))
+
+
+class _ValuesBook:
+    """A workbook's cell values (formulas, or cached values with data_only) as {sheet: {cell: value}}, read in
+    openpyxl's streaming read-only mode. Supports what the grader asks of a workbook outside font-colour grading
+    (``sheetnames``, ``wb[sheet].title``, ``wb[sheet][cell].value``) at a fraction of a
+    full workbook's memory: the largest models take ~0.9 GB each fully loaded, and a verifier has 8 GB."""
+
+    def __init__(self, path, data_only=False):
+        wb = openpyxl.load_workbook(filename=path, read_only=True, data_only=data_only)
+        self._sheets = {}
+        try:
+            for ws in (wb[n] for n in wb.sheetnames):
+                values = {}
+                if hasattr(ws, "iter_rows"):
+                    ws.reset_dimensions()  # read every stored row, not just the range the file's <dimension> claims
+                    for row in ws.iter_rows():
+                        for c in row:
+                            v = getattr(c, "value", None)
+                            if v is not None:
+                                values[c.coordinate] = v
+                    # A full load blanks every cell of a merge but its top-left one (MergedCell); so do we.
+                    xml = wb._archive.read(ws._worksheet_path)
+                    for ref in re.findall(rb'<mergeCell ref="([A-Z]+[0-9]+:[A-Z]+[0-9]+)"', xml):
+                        cells = (c for row in openpyxl.utils.cell.rows_from_range(ref.decode()) for c in row)
+                        next(cells)
+                        for c in cells:
+                            values.pop(c, None)
+                self._sheets[ws.title] = _ValuesSheet(ws.title, values)
+        finally:
+            wb.close()
+        self.sheetnames = list(self._sheets)
+
+    def __getitem__(self, name):
+        return self._sheets[name]
+
+
+def _has_datatable(path):
+    try:
+        with zipfile.ZipFile(path) as z:
+            return any(b't="dataTable"' in z.read(n) for n in z.namelist() if n.startswith("xl/worksheets/"))
+    except Exception:
+        return False
+
+
+# Semantic attributes of a DataTableFormula — what the table actually COMPUTES.
+# Excludes ``ca`` (calculate-always): a recalc-timing hint that round-trips
+# inconsistently (tools drop it on save) and does not change the table's result.
+_DATATABLE_SEMANTIC_ATTRS = ("ref", "dt2D", "dtr", "r1", "r2", "del1", "del2")
+
+
+def _datatable_defs_match(a, b):
+    """True if two DataTableFormula objects define the same data table, ignoring
+    cosmetic attributes like ``ca`` that don't affect what is computed."""
+    if type(a).__name__ != "DataTableFormula" or type(b).__name__ != "DataTableFormula":
+        return False
+    return all(getattr(a, k, None) == getattr(b, k, None)
+               for k in _DATATABLE_SEMANTIC_ATTRS)
+
+
+def _datatable_block_verdicts(ws_gt_f, ws_out_f):
+    """Score data tables by DEFINITION rather than recalc'd value.
+
+    Returns (block_cells, ok_cells): all cells belonging to a data-table block,
+    and those whose block's definition matches between golden and output — i.e.
+    the corner DataTableFormula (ref/inputs) is semantically identical AND every
+    formula cell in the block (corner formula, input headers) matches. A
+    correctly-preserved data table is then counted correct regardless of its
+    recalced body values, which sensitize circular models and aren't reproducible
+    cell-for-cell.
+    """
+    block, ok = set(), set()
+    if ws_gt_f is None:
+        return block, ok
+    for row in ws_gt_f.iter_rows():
+        for c in row:
+            v = c.value
+            if type(v).__name__ != "DataTableFormula" or not getattr(v, "ref", None):
+                continue
+            cells = _expand_datatable_ref(v.ref)
+            results = set(generate_cell_names(str(v.ref)))
+            # The block is the results, the corner formula and any formula header. A CONSTANT header (an input
+            # value the table varies) is compared by value like any other cell: changing it fails that cell.
+            cells = {nm for nm in cells
+                     if nm in results or (isinstance(ws_gt_f[nm].value, str) and ws_gt_f[nm].value.startswith("="))}
+            block |= cells
+            good = ws_out_f is not None
+            if good:
+                oc = ws_out_f[c.coordinate].value
+                if not _datatable_defs_match(oc, v):
+                    good = False
+            if good:
+                for nm in cells:
+                    gv = ws_gt_f[nm].value
+                    if isinstance(gv, str) and gv.startswith("="):
+                        if not compare_cell_formula(ws_gt_f[nm], ws_out_f[nm]):
+                            good = False
+                            break
+            if good:
+                ok |= cells
+    return block, ok
+
+
 def _compare_cells(cell1, cell2, with_font_color, with_formula):
     """Helper function to compare two cells."""
     if with_formula:
@@ -277,6 +545,14 @@ def _compare_cells(cell1, cell2, with_font_color, with_formula):
         return compare_cell_value(cell1.value, cell2.value) and compare_font_color(cell1.font, cell2.font)
     else:
         return compare_cell_value(cell1.value, cell2.value)
+
+
+_VOLATILE_RE = re.compile(r"\b(NOW|TODAY|RAND|RANDBETWEEN|RANDARRAY)\s*\(", re.I)
+
+
+def _is_volatile(cell):
+    v = cell.value
+    return isinstance(v, str) and v.startswith("=") and bool(_VOLATILE_RE.search(v))
 
 
 def classify_cells_by_modification(wb_input, wb_answer, sheet_name, cell_range, with_font_color=False, with_formula=False,
@@ -293,6 +569,10 @@ def classify_cells_by_modification(wb_input, wb_answer, sheet_name, cell_range, 
     regression, modification = [], []
 
     for cell_name in generate_cell_names(cell_range):
+        # Volatile cells (NOW/TODAY/RAND...) can never match: golden and output are
+        # recalculated at different times. Leave them out of both categories.
+        if ws_answer_f is not None and _is_volatile(ws_answer_f[cell_name]):
+            continue
         cell_in, cell_ans = ws_input[cell_name], ws_answer[cell_name]
         # If either cell has an Excel error value and we have formula workbooks, compare formulas instead
         if not with_formula and ws_input_f and ws_answer_f and (_has_excel_error(cell_in) or _has_excel_error(cell_ans)):
@@ -304,27 +584,164 @@ def classify_cells_by_modification(wb_input, wb_answer, sheet_name, cell_range, 
     return regression, modification
 
 
+def _raw_cell_form(cell):
+    """Return the cell's raw form (formula text or raw value) for "touched" comparison.
+
+    With workbooks loaded as data_only=False, `cell.value` returns the formula
+    string for formula cells (e.g. '=A1+B1') and the raw constant for everything
+    else. ArrayFormula objects expose `.text`. Empty cells return None.
+    """
+    v = cell.value
+    if hasattr(v, "text"):
+        v = v.text
+    return v
+
+
+def _is_cell_empty(cell):
+    """A cell counts as empty when its raw form is None or an empty/whitespace string."""
+    v = _raw_cell_form(cell)
+    if v is None:
+        return True
+    if isinstance(v, str) and v.strip() == "":
+        return True
+    return False
+
+
+def compute_modification_followthrough(wb_input_formula, wb_output_formula, sheet_name, modification_cells):
+    """For modification cells (cells whose calculated value the agent was
+    expected to change), count:
+
+      empty_filled / empty_total
+        Of modification cells that were EMPTY in the input, how many are
+        non-empty in the output. Measures "did the agent write *anything* in
+        a previously empty target cell." Independent of correctness.
+
+      touched_filled_total + touched-only / nonempty_total
+        Of modification cells that were NON-EMPTY in the input, how many had
+        their raw form (formula text OR raw value) changed in the output.
+        Cells whose formula stayed the same but whose calculated value drifted
+        because of upstream edits do NOT count as "touched" — that's
+        downstream propagation, not a direct agent edit.
+
+    Returns (empty_filled, empty_total, nonempty_touched, nonempty_total).
+    """
+    ws_in = _find_sheet(wb_input_formula, sheet_name)
+    ws_out = _find_sheet(wb_output_formula, sheet_name)
+    if ws_in is None or ws_out is None:
+        return 0, 0, 0, 0
+
+    empty_filled = empty_total = 0
+    nonempty_touched = nonempty_total = 0
+
+    for name in modification_cells:
+        cell_in = ws_in[name]
+        cell_out = ws_out[name]
+        if _is_cell_empty(cell_in):
+            empty_total += 1
+            if not _is_cell_empty(cell_out):
+                empty_filled += 1
+        else:
+            nonempty_total += 1
+            if _raw_cell_form(cell_in) != _raw_cell_form(cell_out):
+                nonempty_touched += 1
+
+    return empty_filled, empty_total, nonempty_touched, nonempty_total
+
+
+def _jsonsafe(v):
+    """Coerce a cell value to something JSON-serializable for the failure lists.
+
+    Most cell values are numbers/strings, but openpyxl can return objects like
+    DataTableFormula / ArrayFormula for `=TABLE()` and array cells — stringify
+    anything that isn't a JSON primitive.
+    """
+    if v is None or isinstance(v, (int, float, str, bool)):
+        return v
+    return getattr(v, "text", None) or str(v)
+
+
 def cell_level_compare_with_classification(wb_answer, wb_output, sheet_name, regression_cells, modification_cells, with_font_color=False, with_formula=False,
-                                           wb_answer_formula=None, wb_output_formula=None):
+                                           wb_answer_formula=None, wb_output_formula=None,
+                                           datatable_block=None, datatable_ok=None, wb_input_formula=None,
+                                           anchored_cells=None, embedded_modification_values=None):
     """Compare output and answer, calculate accuracy for regression and modification separately."""
     if _find_sheet(wb_output, sheet_name) is None:
-        return 0, len(regression_cells), 0, len(modification_cells), [f"{sheet_name} worksheet not found"]
+        return (0, len(regression_cells), 0, len(modification_cells),
+                [f"{sheet_name} worksheet not found"], [], [])
 
     ws_answer = _find_sheet(wb_answer, sheet_name)
     ws_output = _find_sheet(wb_output, sheet_name)
-    # Formula-level worksheets for error value fallback
+    # Formula-level worksheets: used for the error-value fallback AND to report the
+    # original/golden/output formula on each failure (so reports show what changed).
     ws_answer_f = _find_sheet(wb_answer_formula, sheet_name) if wb_answer_formula else None
     ws_output_f = _find_sheet(wb_output_formula, sheet_name) if wb_output_formula else None
+    ws_input_f = _find_sheet(wb_input_formula, sheet_name) if wb_input_formula else None
+    if embedded_modification_values is not None:
+        ws_answer_values, ws_output_values = (
+            _find_sheet(book, sheet_name) for book in embedded_modification_values
+        )
+
+    def _fml(wsf, nm):
+        """Formula text for a cell, or None if it isn't a formula / sheet missing."""
+        if wsf is None:
+            return None
+        try:
+            v = wsf[nm].value
+        except Exception:
+            return None
+        if hasattr(v, "text"):  # ArrayFormula / DataTableFormula
+            v = v.text if getattr(v, "text", None) else str(v)
+        return v if isinstance(v, str) and v.startswith("=") else None
+
+    # Data tables: scored by DEFINITION (formula), not recalc'd value. The block
+    # cells (dt_block) and the verdict (dt_ok = block definition matches golden)
+    # are computed by the caller from the ORIGINAL files — recalc engines (esp.
+    # LibreOffice) strip the =TABLE() marker on save, so they can't be detected
+    # from the recalced workbooks.
+    dt_block = datatable_block or set()
+    dt_ok = datatable_ok or set()
 
     def count_correct(cells, label):
-        correct, errors = 0, []
+        correct, errors, failures = 0, [], []
+        check_embedded_edits = label == 'Modification' and embedded_modification_values is not None
+        embedded_regression = label == 'Regression' and embedded_modification_values is not None
+        compare_formulas = with_formula and not embedded_regression
+        answer_sheet, output_sheet = (
+            (ws_answer_values, ws_output_values) if embedded_regression else (ws_answer, ws_output)
+        )
         for name in cells:
-            cell_ans, cell_out = ws_answer[name], ws_output[name]
+            cell_ans, cell_out = answer_sheet[name], output_sheet[name]
+            # criterion: the rule that decided this cell, recorded on each failure.
+            if anchored_cells and name in anchored_cells:
+                # A seeded anchor defect ("Relative vs. Absolute References"): fixed when the output's formula
+                # carries the golden's $ anchors.
+                criterion = "anchors"
+                matched = ws_answer_f is not None and ws_output_f is not None and _same_anchors(ws_answer_f[name], ws_output_f[name])
+            elif name in dt_block:
+                criterion = "datatable"
+                # Data table: correct if its definition is preserved (dt_ok) OR the
+                # recalced value matches within tolerance. The value-match fallback
+                # rescues tables that round-tripped to a "=TABLE(...)" text string
+                # (e.g. via LibreOffice) — losing the DataTableFormula object — yet
+                # still compute the right numbers. It only ever removes false fails.
+                matched = (name in dt_ok) or compare_cell_value(cell_ans.value, cell_out.value)
+            elif check_embedded_edits:
+                ans_value, out_value = ws_answer_values[name], ws_output_values[name]
+                criterion = _embedded_modification_failure(
+                    ws_input_f[name], cell_ans, cell_out, ans_value.value, out_value.value,
+                )
+                matched = criterion is None
+                if criterion == 'value':
+                    cell_ans, cell_out = ans_value, out_value
             # If either cell has an Excel error value and we have formula workbooks, compare formulas
-            if not with_formula and ws_answer_f and ws_output_f and (_has_excel_error(cell_ans) or _has_excel_error(cell_out)):
+            elif not compare_formulas and ws_answer_f and ws_output_f and (_has_excel_error(cell_ans) or _has_excel_error(cell_out)):
+                criterion = "formula_on_error"
                 matched = compare_cell_formula(ws_answer_f[name], ws_output_f[name])
             else:
-                matched = _compare_cells(cell_ans, cell_out, with_font_color, with_formula)
+                matched = _compare_cells(cell_ans, cell_out, with_font_color, compare_formulas)
+                criterion = ("formula" if compare_formulas else
+                             "font_color" if with_font_color and compare_cell_value(cell_ans.value, cell_out.value) else
+                             "value")
             if matched:
                 correct += 1
             else:
@@ -336,48 +753,128 @@ def cell_level_compare_with_classification(wb_answer, wb_output, sheet_name, reg
                 if hasattr(out_val, 'text'):
                     out_val = out_val.text
                 errors.append(f"{label} error at {sheet_name}!{name}: answer={ans_val}, output={out_val}")
-        return correct, errors
+                failures.append({
+                    "cell": f"{sheet_name}!{name}",
+                    "criterion": criterion,
+                    "answer": _jsonsafe(ans_val),
+                    "output": _jsonsafe(out_val),
+                    "datatable": name in dt_block,
+                    "input_formula": _fml(ws_input_f, name),
+                    "golden_formula": _fml(ws_answer_f, name),
+                    "output_formula": _fml(ws_output_f, name),
+                })
+        return correct, errors, failures
 
-    reg_correct, reg_errors = count_correct(regression_cells, "Regression")
-    mod_correct, mod_errors = count_correct(modification_cells, "Modification")
+    reg_correct, reg_errors, reg_failures = count_correct(regression_cells, "Regression")
+    mod_correct, mod_errors, mod_failures = count_correct(modification_cells, "Modification")
 
-    return reg_correct, len(regression_cells), mod_correct, len(modification_cells), reg_errors + mod_errors
+    return (reg_correct, len(regression_cells), mod_correct, len(modification_cells),
+            reg_errors + mod_errors, reg_failures, mod_failures)
 
 
-def compare_workbooks_with_regression(input_file, gt_file, proc_file, answer_position, with_font_color=False, with_formula=False):
+REGRESSION_FAILURE_CAP = 200
+
+
+def compare_workbooks_with_regression(input_file, gt_file, proc_file, answer_position, with_font_color=False, with_formula=False, emit_cells=False, exclude_datatables=False, datatable_source=None, datatable_out_source=None, with_anchors=False, root_failures=False, embedded_modifications=False):
     """
     Compare workbooks, distinguish between regression and modification scores.
-    Returns: (is_correct, error_message, correct_cells, total_cells, regression_stats, modification_stats)
+    Returns: (is_correct, error_message, correct_cells, total_cells, regression_stats,
+              modification_stats, cells) where ``cells`` holds per-cell failure
+    lists for the HTML viewer: modification failures are uncapped; regression
+    failures are capped at REGRESSION_FAILURE_CAP with an overflow count.
+
+    Data tables are scored by definition. ``datatable_source`` / ``datatable_out_source``
+    are the ORIGINAL (pre-recalc) golden and output — they still carry the
+    ``=TABLE()`` markers (recalc engines, esp. LibreOffice, strip them on save),
+    so the data-table block + verdict are read from these, not the recalced files.
+
+    exclude_datatables: drop Excel data-table cells from scoring entirely (instead
+    of scoring them by definition). Ranges come from ``datatable_source``.
     """
     empty_stats = {'correct': 0, 'total': 0}
-    
+    empty_cells = {'regression_failures': [], 'regression_failures_overflow': 0, 'modification_failures': []}
+
     if not os.path.exists(proc_file):
-        return False, "output file not exist", 0, 0, empty_stats, empty_stats.copy()
+        return False, "output file not exist", 0, 0, empty_stats, empty_stats.copy(), dict(empty_cells)
     if not os.path.exists(input_file):
-        return False, "input file not exist", 0, 0, empty_stats, empty_stats.copy()
-    
-    # Only with_formula mode needs raw formulas; with_font_color should use calculated values
+        return False, "input file not exist", 0, 0, empty_stats, empty_stats.copy(), dict(empty_cells)
+
+    # Per-sheet sets of data-table cells to exclude from scoring (if requested).
+    dt_exclude = {}
+    if exclude_datatables:
+        src = datatable_source if (datatable_source and os.path.exists(datatable_source)) else gt_file
+        try:
+            wb_dt = openpyxl.load_workbook(filename=src, data_only=False)
+            for sh in wb_dt.sheetnames:
+                ws_dt = wb_dt[sh]
+                if hasattr(ws_dt, "iter_rows"):
+                    cells = _datatable_cell_set(ws_dt)
+                    if cells:
+                        dt_exclude[sh] = cells
+            wb_dt.close()
+        except Exception:
+            pass
+
+    # Classify Embedded Hardcodes by formula text. Regression uses the recalculated values.
+    with_formula = with_formula or embedded_modifications
+    embedded_modification_values = None
+    # Only formula modes need raw formulas; with_font_color should use calculated values.
     need_raw_data = with_formula
     try:
-        wb_input = openpyxl.load_workbook(filename=input_file, data_only=not need_raw_data)
-        wb_gt = openpyxl.load_workbook(filename=gt_file, data_only=not need_raw_data)
-        wb_proc = openpyxl.load_workbook(filename=proc_file, data_only=not need_raw_data)
-        # Load formula-level workbooks for error value fallback (only when not already in formula mode)
+        # Only font-colour grading reads more than a cell's value; otherwise the light value map will do.
+        if with_font_color:
+            wb_input = openpyxl.load_workbook(filename=input_file, data_only=not need_raw_data)
+            wb_gt = openpyxl.load_workbook(filename=gt_file, data_only=not need_raw_data)
+            wb_proc = openpyxl.load_workbook(filename=proc_file, data_only=not need_raw_data)
+        else:
+            wb_input = _ValuesBook(input_file, data_only=not need_raw_data)
+            wb_gt = _ValuesBook(gt_file, data_only=not need_raw_data)
+            wb_proc = _ValuesBook(proc_file, data_only=not need_raw_data)
+        # Formula-level copies for error value fallback (only when not already in formula mode): only their cell
+        # values are read, so a light {sheet: {cell: value}} map, not three more full workbooks.
         if not with_formula:
-            wb_input_formula = openpyxl.load_workbook(filename=input_file, data_only=False)
-            wb_gt_formula = openpyxl.load_workbook(filename=gt_file, data_only=False)
-            wb_proc_formula = openpyxl.load_workbook(filename=proc_file, data_only=False)
+            wb_input_formula = _ValuesBook(input_file)
+            wb_gt_formula = _ValuesBook(gt_file)
+            wb_proc_formula = _ValuesBook(proc_file)
         else:
             wb_input_formula = wb_gt_formula = wb_proc_formula = None
+        if embedded_modifications:
+            embedded_modification_values = (_ValuesBook(gt_file, data_only=True), _ValuesBook(proc_file, data_only=True))
     except Exception as e:
-        return False, str(e), 0, 0, empty_stats, empty_stats.copy()
+        return False, str(e), 0, 0, empty_stats, empty_stats.copy(), dict(empty_cells)
 
-    reg_stats, mod_stats = {'correct': 0, 'total': 0}, {'correct': 0, 'total': 0}
+    # Data-table detection/verdict comes from the ORIGINAL files (they retain the
+    # =TABLE() markers; recalced copies — esp. LibreOffice — strip them). The two
+    # original workbooks are loaded only when the golden has an Excel data table.
+    _dt_gt = datatable_source if (datatable_source and os.path.exists(datatable_source)) else gt_file
+    wb_dt_gt = wb_dt_out = None
+    if _has_datatable(_dt_gt):
+        try:
+            wb_dt_gt = openpyxl.load_workbook(filename=_dt_gt, data_only=False)
+            _dt_out = datatable_out_source if (datatable_out_source and os.path.exists(datatable_out_source)) else proc_file
+            wb_dt_out = openpyxl.load_workbook(filename=_dt_out, data_only=False)
+        except Exception:
+            pass
+
+    reg_stats, mod_stats = {'correct': 0, 'total': 0}, {
+        'correct': 0, 'total': 0,
+        'empty_filled': 0, 'empty_total': 0,
+        'nonempty_touched': 0, 'nonempty_total': 0,
+    }
     total_correct, total_cells, error_msgs = 0, 0, []
-    
+    all_reg_failures, all_mod_failures = [], []
+
+    # For the follow-through metrics we need raw formula text. In with_formula
+    # mode the regular workbooks already are formula-mode; otherwise fall back
+    # to the explicitly-loaded *_formula workbooks.
+    wb_input_f = wb_input if with_formula else wb_input_formula
+    wb_proc_f = wb_proc if with_formula else wb_proc_formula
+
+    scored = set()  # (golden sheet, cell): a cell two overlapping answer ranges both name is scored once
     for sheet_cell_range in parse_answer_position(answer_position):
         if '!' in sheet_cell_range:
-            sheet_name, cell_range = sheet_cell_range.split('!')
+            # The range follows the LAST '!': a quoted sheet name may contain one ('Q1!Q2'!B2:C5).
+            sheet_name, cell_range = sheet_cell_range.rsplit('!', 1)
         else:
             sheet_name, cell_range = wb_gt.sheetnames[0], sheet_cell_range
         sheet_name = sheet_name.strip("'").strip()
@@ -387,22 +884,84 @@ def compare_workbooks_with_regression(input_file, gt_file, proc_file, answer_pos
             wb_input, wb_gt, sheet_name, cell_range, with_font_color, with_formula,
             wb_input_formula=wb_input_formula, wb_answer_formula=wb_gt_formula
         )
-        reg_correct, reg_total, mod_correct, mod_total, msgs = cell_level_compare_with_classification(
-            wb_gt, wb_proc, sheet_name, regression_cells, modification_cells, with_font_color, with_formula,
-            wb_answer_formula=wb_gt_formula, wb_output_formula=wb_proc_formula
+        # "Relative vs. Absolute References": a cell whose input formula differs from the golden's only in its $
+        # anchors keeps its value (the anchor only matters once the formula is copied), so value mode would call it
+        # unchanged. It is a modification cell, graded on its anchors.
+        anchored = set()
+        if with_anchors and wb_input_formula is not None and wb_gt_formula is not None:
+            ws_in_f, ws_gt_f = _find_sheet(wb_input_formula, sheet_name), _find_sheet(wb_gt_formula, sheet_name)
+            if ws_in_f is not None and ws_gt_f is not None:
+                anchored = {c for c in regression_cells if _differs_in_anchors_only(ws_in_f[c], ws_gt_f[c])}
+                regression_cells = [c for c in regression_cells if c not in anchored]
+                modification_cells = modification_cells + sorted(anchored)
+        if exclude_datatables and sheet_name in dt_exclude:
+            excl = dt_exclude[sheet_name]
+            regression_cells = [c for c in regression_cells if c not in excl]
+            modification_cells = [c for c in modification_cells if c not in excl]
+        ws_key = _find_sheet(wb_gt, sheet_name)
+        ws_key = ws_key.title if ws_key is not None else sheet_name
+        regression_cells = [c for c in regression_cells if (ws_key, c) not in scored]
+        modification_cells = [c for c in modification_cells if (ws_key, c) not in scored]
+        scored.update((ws_key, c) for c in regression_cells + modification_cells)
+        # Data-table block + verdict from the ORIGINAL (pre-recalc) golden/output.
+        dt_block, dt_ok = _datatable_block_verdicts(
+            _find_sheet(wb_dt_gt, sheet_name) if wb_dt_gt is not None else None,
+            _find_sheet(wb_dt_out, sheet_name) if wb_dt_out is not None else None,
         )
-        
+        # Formula-level workbooks for reporting "what changed" — mode-aware: in
+        # with_formula mode the plain workbooks already hold formulas (data_only=False).
+        _gt_f = wb_gt if with_formula else wb_gt_formula
+        reg_correct, reg_total, mod_correct, mod_total, msgs, reg_failures, mod_failures = cell_level_compare_with_classification(
+            wb_gt, wb_proc, sheet_name, regression_cells, modification_cells, with_font_color, with_formula,
+            wb_answer_formula=_gt_f, wb_output_formula=wb_proc_f,
+            datatable_block=dt_block, datatable_ok=dt_ok, wb_input_formula=wb_input_f,
+            anchored_cells=anchored, embedded_modification_values=embedded_modification_values,
+        )
+        if emit_cells or root_failures:
+            all_reg_failures.extend(reg_failures)
+            all_mod_failures.extend(mod_failures)
+
+        # Follow-through: of modification cells, how many empty cells got
+        # filled, and how many non-empty cells got their raw form changed.
+        if wb_input_f is not None and wb_proc_f is not None:
+            ef, et, nt, nn = compute_modification_followthrough(
+                wb_input_f, wb_proc_f, sheet_name, modification_cells,
+            )
+        else:
+            ef = et = nt = nn = 0
+
         reg_stats['correct'] += reg_correct
         reg_stats['total'] += reg_total
         mod_stats['correct'] += mod_correct
         mod_stats['total'] += mod_total
+        mod_stats['empty_filled'] += ef
+        mod_stats['empty_total'] += et
+        mod_stats['nonempty_touched'] += nt
+        mod_stats['nonempty_total'] += nn
         total_correct += reg_correct + mod_correct
         total_cells += reg_total + mod_total
         error_msgs.extend(msgs)
 
     is_correct = (total_correct == total_cells)
     first_error = next((m for m in error_msgs if m), "")
-    return is_correct, first_error if not is_correct else "", total_correct, total_cells, reg_stats, mod_stats
+    cells = {
+        'regression_failures': all_reg_failures[:REGRESSION_FAILURE_CAP],
+        'regression_failures_overflow': max(0, len(all_reg_failures) - REGRESSION_FAILURE_CAP),
+        'modification_failures': all_mod_failures,  # uncapped: catch every modification error
+        # Safety flag: how many failing cells fall in data-table (=TABLE()) fields,
+        # whose recalced values are unreliable — a failure there may be a data-table
+        # artifact rather than a real mismatch.
+        'datatable_failures': sum(1 for f in all_reg_failures + all_mod_failures if f.get("datatable")),
+    }
+    if root_failures and not is_correct:
+        # After the scores: walking formula references (root_failures.py) cannot change one.
+        failed = all_reg_failures + all_mod_failures
+        try:
+            cells['root_failures'] = find_root_failures(gt_file, proc_file, failed, compare_cell_value, _ValuesBook)
+            first_error = root_summary(cells['root_failures'], len(failed))
+        except Exception as e:
+            cells['root_failures_error'] = f"{type(e).__name__}: {e}"
+    return is_correct, first_error if not is_correct else "", total_correct, total_cells, reg_stats, mod_stats, cells
 
 
 def parse_option():
@@ -411,35 +970,100 @@ def parse_option():
     parser.add_argument('--model', type=str, default='llama', help='model name')
     parser.add_argument('--dataset', type=str, default="Debugging", help='dataset name')
     parser.add_argument('--outputs-dir', type=str, default=None, help='outputs directory path (output files)')
+    parser.add_argument('--dataset-dir', type=str, default=None,
+                        help='dataset dir to read golden+input from (e.g. a recalced mirror); '
+                             'defaults to <SSB_DATA_ROOT>/<dataset> or INPUT_DATA/spreadsheetbench-2-verified/<dataset>')
     parser.add_argument('--workers', type=int, default=1, help='number of parallel workers (default: 1, single process)')
+    parser.add_argument('--emit-cells', dest='emit_cells', action='store_true', default=True,
+                        help='emit per-cell failure lists into scores[] (default: on, for the HTML viewer)')
+    parser.add_argument('--no-emit-cells', dest='emit_cells', action='store_false',
+                        help='disable per-cell failure lists')
+    parser.add_argument('--recalc-engine', type=str, default='libreoffice',
+                        help='accepted for run.sh passthrough; recalc happens before evaluation')
+    parser.add_argument('--exclude-datatables', dest='exclude_datatables', action='store_true', default=False,
+                        help='exclude Excel data-table (=TABLE()) cells from scoring — recommended with LibreOffice, '
+                             'which cannot compute data tables reliably')
+    parser.add_argument('--root-failures', dest='root_failures', action='store_true', default=False,
+                        help='list the failed cells that are root causes, not only the first failure (slower: walks '
+                             'formula references after grading; scores do not change)')
+    parser.add_argument('--orig-outputs-dir', type=str, default=None,
+                        help='the PRE-recalc outputs dir; used to read the agent output\'s original =TABLE() '
+                             'markers for data-table scoring (recalc engines strip them). Defaults to --outputs-dir.')
 
     opt = parser.parse_args()
 
     return opt
 
 
-def process_single_item(data, dataset_path, outputs_base_dir, api_calls_map, dataset_name):
+def _recalc_failed(work_dir):
+    """The files recalc.py could not compute in ``work_dir`` (its .recalc_failed.json), as absolute paths."""
+    try:
+        with open(os.path.join(work_dir, ".recalc_failed.json")) as fp:
+            return {os.path.normpath(os.path.join(work_dir, p)) for p in json.load(fp)}
+    except (OSError, ValueError):
+        return set()
+
+
+def process_single_item(data, dataset_path, outputs_base_dir, api_calls_map, dataset_name, emit_cells=True, exclude_datatables=False, orig_outputs_dir=None, root_failures=False):
     """Process a single data item for parallel execution."""
     data_id = str(data['id'])
+    # A workbook the recalc engine could not recalculate has no computed values (they were stripped before the recalc).
+    # The golden or the input: the task cannot be graded (graded: false, left out of every average). The output:
+    # the agent's workbook could not be computed, which scores 0 like any other failed output.
+    failed = _recalc_failed(outputs_base_dir) | _recalc_failed(dataset_path)
+    task_files = (
+        os.path.join(dataset_path, data['spreadsheet_path']),
+        os.path.join(dataset_path, data['golden_response_path']),
+    )
+    uncomputed = [os.path.basename(p) for p in task_files if os.path.normpath(p) in failed]
+    if uncomputed:
+        return {
+            'id': data['id'],
+            'graded': False,
+            'error_message': f"not graded: the recalc engine could not recalculate {', '.join(uncomputed)}",
+            'regression_accuracy': None,
+            'modification_accuracy': None,
+            'accuracy': None,
+            'empty_fill_rate': None,
+            'nonempty_touch_rate': None,
+            'empty_filled': 0, 'empty_total': 0,
+            'nonempty_touched': 0, 'nonempty_total': 0,
+            'interaction_turns': api_calls_map.get(data_id, 0),
+        }, False
+    if os.path.normpath(os.path.join(outputs_base_dir, f"{data_id}_output.xlsx")) in failed:
+        return {
+            'id': data['id'],
+            'recalc_failed': True,
+            'error_message': "the recalc engine could not recalculate the output",
+            'regression_accuracy': 0.0,
+            'modification_accuracy': 0.0,
+            'accuracy': 0.0,
+            'empty_fill_rate': None,
+            'nonempty_touch_rate': None,
+            'empty_filled': 0, 'empty_total': 0,
+            'nonempty_touched': 0, 'nonempty_total': 0,
+            'interaction_turns': api_calls_map.get(data_id, 0),
+        }, False
     input_file = os.path.join(dataset_path, data['spreadsheet_path'])
     gt_file = os.path.join(dataset_path, data['golden_response_path'])
     proc_file = os.path.join(outputs_base_dir, f"{data_id}_output.xlsx")
-    
-    # Determine comparison mode
-    with_font_color = False
-    with_formula = False
-    if 'Debugging' in dataset_name:
-        golden_path = data.get('spreadsheet_path', '')
-        if 'Color' in golden_path:
-            with_font_color = True
-        if 'Embedded' in golden_path:
-            with_formula = True    
-    
+    # Data tables are scored by definition; markers only survive in the ORIGINAL
+    # (pre-recalc) files. Golden: always from data/. Output: from the pre-recalc
+    # outputs dir if given, else the (recalced) outputs dir.
+    datatable_source = os.path.join(DATA_ROOT, dataset_name, data['golden_response_path'])
+    datatable_out_source = os.path.join(orig_outputs_dir or outputs_base_dir, f"{data_id}_output.xlsx")
+
+    with_font_color, embedded_modifications, with_anchors = (
+        comparison_mode(data) if 'Debugging' in dataset_name else (False, False, False))
+
     missing = False
+    cells = {'regression_failures': [], 'regression_failures_overflow': 0, 'modification_failures': []}
     try:
-        result, error_msg, _, _, regression_stats, modification_stats = compare_workbooks_with_regression(
+        result, error_msg, _, _, regression_stats, modification_stats, cells = compare_workbooks_with_regression(
             input_file, gt_file, proc_file, data['answer_position'],
-            with_font_color=with_font_color, with_formula=with_formula
+            with_font_color=with_font_color, embedded_modifications=embedded_modifications, emit_cells=emit_cells,
+            exclude_datatables=exclude_datatables, datatable_source=datatable_source,
+            datatable_out_source=datatable_out_source, with_anchors=with_anchors, root_failures=root_failures,
         )
         if not result and "not exist" in error_msg:
             missing = True
@@ -447,15 +1071,27 @@ def process_single_item(data, dataset_path, outputs_base_dir, api_calls_map, dat
         result = False
         error_msg = str(e)
         regression_stats = {'correct': 0, 'total': 0}
-        modification_stats = {'correct': 0, 'total': 0}
-    
+        modification_stats = {
+            'correct': 0, 'total': 0,
+            'empty_filled': 0, 'empty_total': 0,
+            'nonempty_touched': 0, 'nonempty_total': 0,
+        }
+
     error_message = error_msg if not result else ""
     reg_ratio = round(regression_stats['correct'] / regression_stats['total'], 4) if regression_stats['total'] else 0.0
     mod_ratio = round(modification_stats['correct'] / modification_stats['total'], 4) if modification_stats['total'] else 0.0
     # If regression ratio >= 99.8%, treat as 1.0
     if reg_ratio >= 0.998:
         reg_ratio = 1.0
-    accuracy = 1.0 if reg_ratio == 1.0 and mod_ratio == 1.0 else 0.0
+    mod_passed = mod_ratio == 1.0 and (not embedded_modifications or modification_stats['correct'] == modification_stats['total'])
+    accuracy = 1.0 if reg_ratio == 1.0 and mod_passed else 0.0
+
+    # Follow-through ratios. None when there are no cells of that kind (so the
+    # task is excluded from averaging instead of pulling the mean toward 0).
+    et = modification_stats.get('empty_total', 0)
+    nn = modification_stats.get('nonempty_total', 0)
+    empty_fill_ratio = round(modification_stats['empty_filled'] / et, 4) if et else None
+    nonempty_touch_ratio = round(modification_stats['nonempty_touched'] / nn, 4) if nn else None
 
     result_item = {
         'id': data['id'],
@@ -463,14 +1099,35 @@ def process_single_item(data, dataset_path, outputs_base_dir, api_calls_map, dat
         'regression_accuracy': reg_ratio,
         'modification_accuracy': mod_ratio,
         'accuracy': accuracy,
+        # Follow-through metrics (no quality judgement — just "did the agent attempt the cell?")
+        'empty_fill_rate': empty_fill_ratio,
+        'nonempty_touch_rate': nonempty_touch_ratio,
+        'empty_filled': modification_stats.get('empty_filled', 0),
+        'empty_total': et,
+        'nonempty_touched': modification_stats.get('nonempty_touched', 0),
+        'nonempty_total': nn,
         'interaction_turns': api_calls_map.get(data_id, 0),
     }
+    if regression_stats['total'] and not modification_stats['total']:
+        # The golden changes no gradeable cell (it equals the input there, or every change is a cell LibreOffice
+        # cannot compute): no answer can pass, so the task is not graded instead of scoring 0 for everyone.
+        result_item.update(graded=False, accuracy=None, regression_accuracy=None, modification_accuracy=None,
+                           error_message="not graded: the golden changes no gradeable cell")
+    if emit_cells:
+        result_item['regression_failures'] = cells.get('regression_failures', [])
+        result_item['regression_failures_overflow'] = cells.get('regression_failures_overflow', 0)
+        result_item['modification_failures'] = cells.get('modification_failures', [])
+        result_item['datatable_failures'] = cells.get('datatable_failures', 0)
+    if root_failures:
+        result_item['root_failures'] = cells.get('root_failures', [])
+        if 'root_failures_error' in cells:
+            result_item['root_failures_error'] = cells['root_failures_error']
 
     return result_item, missing
 
 
 def evaluation(opt):
-    dataset_path = os.path.join(DATA_ROOT, opt.dataset)
+    dataset_path = opt.dataset_dir or os.path.join(DATA_ROOT, opt.dataset)
     with open(os.path.join(dataset_path, 'dataset.json'), 'r') as fp:
         dataset = json.load(fp)
 
@@ -508,7 +1165,8 @@ def evaluation(opt):
         # Single process mode (original behavior)
         for data in tqdm(dataset, desc="Evaluating"):
             result_item, missing = process_single_item(
-                data, dataset_path, outputs_base_dir, api_calls_map, opt.dataset
+                data, dataset_path, outputs_base_dir, api_calls_map, opt.dataset, opt.emit_cells,
+                opt.exclude_datatables, opt.orig_outputs_dir, root_failures=opt.root_failures
             )
             eval_results.append(result_item)
             if missing:
@@ -520,7 +1178,11 @@ def evaluation(opt):
             dataset_path=dataset_path,
             outputs_base_dir=outputs_base_dir,
             api_calls_map=api_calls_map,
-            dataset_name=opt.dataset
+            dataset_name=opt.dataset,
+            emit_cells=opt.emit_cells,
+            root_failures=opt.root_failures,
+            exclude_datatables=opt.exclude_datatables,
+            orig_outputs_dir=opt.orig_outputs_dir
         )
         
         with ProcessPoolExecutor(max_workers=num_workers) as executor:
@@ -540,6 +1202,11 @@ def evaluation(opt):
                         'regression_accuracy': 0.0,
                         'modification_accuracy': 0.0,
                         'accuracy': 0.0,
+                        'empty_fill_rate': None,
+                        'nonempty_touch_rate': None,
+                        'empty_filled': 0, 'empty_total': 0,
+                        'nonempty_touched': 0, 'nonempty_total': 0,
+                        'interaction_turns': 0,
                     })
         
         # Sort results by id to maintain consistent order
@@ -548,23 +1215,49 @@ def evaluation(opt):
     # Calculate global statistics
     def avg(lst): return round(sum(lst) / len(lst), 4) if lst else 0.0
     
-    reg_ratios = [r['regression_accuracy'] for r in eval_results if "not exist" not in r.get('error_message', '')]
-    mod_ratios = [r['modification_accuracy'] for r in eval_results if "not exist" not in r.get('error_message', '')]
-    acc_scores = [r['accuracy'] for r in eval_results]
+    graded = [r for r in eval_results if r.get('graded', True)]
+    reg_ratios = [r['regression_accuracy'] for r in graded if "not exist" not in r.get('error_message', '')]
+    mod_ratios = [r['modification_accuracy'] for r in graded if "not exist" not in r.get('error_message', '')]
+    acc_scores = [r['accuracy'] for r in graded]
     api_calls = [r['interaction_turns'] for r in eval_results]
+
+    # Follow-through aggregates. Per-task ratios are None when the task has no
+    # cells of that kind — exclude those from the mean. Also compute a global
+    # micro-average over the raw counts (each cell weighed equally regardless
+    # of which task it belongs to) since it's less sensitive to small-N tasks.
+    empty_fill_rates = [r['empty_fill_rate'] for r in eval_results if r.get('empty_fill_rate') is not None]
+    nonempty_touch_rates = [r['nonempty_touch_rate'] for r in eval_results if r.get('nonempty_touch_rate') is not None]
+    tot_empty_filled = sum(r.get('empty_filled', 0) for r in eval_results)
+    tot_empty = sum(r.get('empty_total', 0) for r in eval_results)
+    tot_nonempty_touched = sum(r.get('nonempty_touched', 0) for r in eval_results)
+    tot_nonempty = sum(r.get('nonempty_total', 0) for r in eval_results)
 
     final_results = {
         'total_tests': len(eval_results),
         'missing_outputs': missing_outputs,
+        # Tasks whose workbooks the recalc engine could not recalculate: listed, left out of every average.
+        'not_graded': len(eval_results) - len(graded),
         'regression_accuracy': avg(reg_ratios),
         'modification_accuracy': avg(mod_ratios),
         'accuracy': avg(acc_scores),
+        # Per-task macro averages (each task weighed equally; tasks with no
+        # eligible cells are excluded so a small-N task can't dominate).
+        'empty_fill_rate': avg(empty_fill_rates),
+        'nonempty_touch_rate': avg(nonempty_touch_rates),
+        # Cell-level micro averages over the entire dataset.
+        'empty_fill_rate_micro': round(tot_empty_filled / tot_empty, 4) if tot_empty else 0.0,
+        'nonempty_touch_rate_micro': round(tot_nonempty_touched / tot_nonempty, 4) if tot_nonempty else 0.0,
+        'empty_filled_total': tot_empty_filled,
+        'empty_total': tot_empty,
+        'nonempty_touched_total': tot_nonempty_touched,
+        'nonempty_total': tot_nonempty,
         'interaction_turns_stats': {
             'average': round(sum(api_calls) / len(api_calls), 2),
             'maximum': max(api_calls),
             'minimum': min(api_calls),
         },
     }
+    final_results['datatable_failures_total'] = sum(r.get('datatable_failures', 0) for r in eval_results)
     final_results['scores'] = eval_results
     
     # Extract timestamp from path

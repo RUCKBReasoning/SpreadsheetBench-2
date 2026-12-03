@@ -1,0 +1,13 @@
+# The evaluator's dependencies are declared as the `eval` extra of ../SWE-agent
+# and pinned in ../SWE-agent/uv.lock. Preferred install (exact versions):
+#     cd ../SWE-agent && uv sync --extra eval
+# This file only exists for a plain-pip install of the same declared ranges:
+-e ../SWE-agent[eval]
+
+# Notes
+# - openpyxl 3.1.x is REQUIRED (3.0.x silently destroys Excel data tables on save;
+#   the Docker image pins the same 3.1.5).
+# - Chart export from .xlsx for the visualization eval (only when an agent output
+#   is .xlsx rather than .png): Windows needs `pip install pywin32` + desktop
+#   Excel; Linux/macOS use a host LibreOffice install (chart_capture_lo.py).
+# - `xlwings` is only needed for `--recalc-engine excel` (desktop Excel).

@@ -1,0 +1,33 @@
+{
+ "Valuation!H60:L64": {
+  "status": "rewritten",
+  "approach": "model route: model cell independent of inputs; IF(ISBLANK(model),0,model)",
+  "cells": {
+   "H60": "=IF(ISBLANK(G59),0,G59)",
+   "I60": "=IF(ISBLANK(G59),0,G59)",
+   "J60": "=IF(ISBLANK(G59),0,G59)",
+   "K60": "=IF(ISBLANK(G59),0,G59)",
+   "L60": "=IF(ISBLANK(G59),0,G59)",
+   "H61": "=IF(ISBLANK(G59),0,G59)",
+   "I61": "=IF(ISBLANK(G59),0,G59)",
+   "J61": "=IF(ISBLANK(G59),0,G59)",
+   "K61": "=IF(ISBLANK(G59),0,G59)",
+   "L61": "=IF(ISBLANK(G59),0,G59)",
+   "H62": "=IF(ISBLANK(G59),0,G59)",
+   "I62": "=IF(ISBLANK(G59),0,G59)",
+   "J62": "=IF(ISBLANK(G59),0,G59)",
+   "K62": "=IF(ISBLANK(G59),0,G59)",
+   "L62": "=IF(ISBLANK(G59),0,G59)",
+   "H63": "=IF(ISBLANK(G59),0,G59)",
+   "I63": "=IF(ISBLANK(G59),0,G59)",
+   "J63": "=IF(ISBLANK(G59),0,G59)",
+   "K63": "=IF(ISBLANK(G59),0,G59)",
+   "L63": "=IF(ISBLANK(G59),0,G59)",
+   "H64": "=IF(ISBLANK(G59),0,G59)",
+   "I64": "=IF(ISBLANK(G59),0,G59)",
+   "J64": "=IF(ISBLANK(G59),0,G59)",
+   "K64": "=IF(ISBLANK(G59),0,G59)",
+   "L64": "=IF(ISBLANK(G59),0,G59)"
+  }
+ }
+}

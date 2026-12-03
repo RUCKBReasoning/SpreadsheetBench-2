@@ -21,10 +21,10 @@ Examples (PowerShell):
       --output-dir "C:\path\to\outputs"
 
     python run_visual_vlm_checklist_eval.py `
-      --tasks-json "C:\path\to\dataset.json" `
-      --output-dir "C:\path\to\outputs" `
-      --api-key "YOUR_API_KEY" `
-      --model "glm-4.6v"
+      --tasks-json "dataset.json" `
+      --output-dir "" `
+      --api-key "" `
+      --model "gemini-3.5-flash"
 """
 
 import argparse
@@ -36,6 +36,7 @@ import re
 import tempfile
 import time
 import traceback
+
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
@@ -64,8 +65,12 @@ except ImportError:
     PIL_AVAILABLE = False
 
 
-DEFAULT_BASE_URL = "https://open.bigmodel.cn/api/paas/v4"
-DEFAULT_MODEL = "glm-4.6v"
+# Judge defaults: Gemini via Google's OpenAI-compatible endpoint — the judge the
+# reference scores were produced with. Any OpenAI-compatible VLM works via
+# --base-url / --model / --api-key, but scores are only comparable across runs
+# that use the same judge model.
+DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
+DEFAULT_MODEL = "gemini-3.5-flash"
 DEFAULT_TEMPERATURE = 0.1
 DEFAULT_MAX_TOKENS = 4096
 DEFAULT_TIMEOUT = 300
@@ -120,8 +125,8 @@ def parse_args():
     )
     parser.add_argument(
         "--api-key",
-        default=os.getenv("VLM_API_KEY") or os.getenv("OPENAI_API_KEY"),
-        help="VLM API key. If omitted, reads VLM_API_KEY or OPENAI_API_KEY from environment.",
+        default=os.getenv("VLM_API_KEY") or os.getenv("GEMINI_API_KEY") or os.getenv("OPENAI_API_KEY"),
+        help="VLM API key. If omitted, reads VLM_API_KEY, GEMINI_API_KEY, or OPENAI_API_KEY from environment.",
     )
     parser.add_argument(
         "--base-url",
@@ -165,7 +170,7 @@ def parse_args():
 
     args = parser.parse_args()
     if not args.api_key:
-        parser.error("Provide --api-key or set VLM_API_KEY / OPENAI_API_KEY.")
+        parser.error("Provide --api-key or set VLM_API_KEY / GEMINI_API_KEY / OPENAI_API_KEY.")
     return args
 
 
@@ -410,29 +415,47 @@ class ChartImageExporter:
             chart_index = 0
             for sheet_index in range(1, workbook.Sheets.Count + 1):
                 sheet = workbook.Sheets(sheet_index)
+
+                # Collect chart-like objects: prefer ChartObjects(), fall back to Shapes
+                chart_items = []
                 try:
                     chart_objects = sheet.ChartObjects()
-                    count = chart_objects.Count
+                    if chart_objects.Count > 0:
+                        chart_items = [chart_objects.Item(i) for i in range(1, chart_objects.Count + 1)]
                 except Exception:
-                    continue
+                    pass
 
-                for chart_obj_index in range(1, count + 1):
+                if not chart_items:
                     try:
-                        chart_obj = chart_objects.Item(chart_obj_index)
+                        shapes = sheet.Shapes
+                        for i in range(1, shapes.Count + 1):
+                            try:
+                                shape = shapes.Item(i)
+                                # HasChart covers both ChartObject and graphicFrame-embedded charts
+                                if shape.HasChart:
+                                    chart_items.append(shape)
+                            except Exception:
+                                pass
+                    except Exception:
+                        pass
+
+                for chart_obj in chart_items:
+                    try:
                         chart_index += 1
                         output_filename = f"{prefix}_{chart_index}.png"
                         output_path = os.path.join(out_dir, output_filename)
+                        # Shape.Chart.Export vs ChartObject.Chart.Export — same API
                         if self._export_chart_with_retry(chart_obj, output_path):
                             exported_paths.append(output_path)
                             file_size = os.path.getsize(output_path)
                             print(
-                                f"  [Export] ChartObject {chart_index} -> "
+                                f"  [Export] Chart {chart_index} -> "
                                 f"{output_filename} ({file_size} bytes)"
                             )
                         else:
                             print(f"  [Warn] Export failed after retries: {output_filename}")
                     except Exception as exc:
-                        print(f"  [Warn] Failed to export ChartObject {chart_obj_index}: {exc}")
+                        print(f"  [Warn] Failed to export chart {chart_index}: {exc}")
 
             return exported_paths
         except Exception as exc:
@@ -897,9 +920,17 @@ class VisualChecklistEvaluator:
         self._chart_exporter: Optional[ChartImageExporter] = None
 
     @property
-    def chart_exporter(self) -> ChartImageExporter:
+    def chart_exporter(self):
         if self._chart_exporter is None:
-            self._chart_exporter = ChartImageExporter(self.export_dir)
+            if WIN32COM_AVAILABLE:
+                # Windows + desktop Excel: native Chart.Export via COM.
+                self._chart_exporter = ChartImageExporter(self.export_dir)
+            else:
+                # No win32com (Linux/macOS): render charts headlessly with
+                # LibreOffice. Same export_charts / export_all_charts_stitched /
+                # close contract, no Excel or GUI needed.
+                from chart_capture_lo import LibreOfficeChartExporter
+                self._chart_exporter = LibreOfficeChartExporter(self.export_dir)
         return self._chart_exporter
 
     def close(self):

@@ -1,0 +1,33 @@
+{
+ "DCF_Income Approach!K27:O31": {
+  "status": "rewritten",
+  "approach": "model route: model cell does not depend on inputs; IF(ISBLANK(model),0,model)",
+  "cells": {
+   "K27": "=IF(ISBLANK(J26),0,J26)",
+   "L27": "=IF(ISBLANK(J26),0,J26)",
+   "M27": "=IF(ISBLANK(J26),0,J26)",
+   "N27": "=IF(ISBLANK(J26),0,J26)",
+   "O27": "=IF(ISBLANK(J26),0,J26)",
+   "K28": "=IF(ISBLANK(J26),0,J26)",
+   "L28": "=IF(ISBLANK(J26),0,J26)",
+   "M28": "=IF(ISBLANK(J26),0,J26)",
+   "N28": "=IF(ISBLANK(J26),0,J26)",
+   "O28": "=IF(ISBLANK(J26),0,J26)",
+   "K29": "=IF(ISBLANK(J26),0,J26)",
+   "L29": "=IF(ISBLANK(J26),0,J26)",
+   "M29": "=IF(ISBLANK(J26),0,J26)",
+   "N29": "=IF(ISBLANK(J26),0,J26)",
+   "O29": "=IF(ISBLANK(J26),0,J26)",
+   "K30": "=IF(ISBLANK(J26),0,J26)",
+   "L30": "=IF(ISBLANK(J26),0,J26)",
+   "M30": "=IF(ISBLANK(J26),0,J26)",
+   "N30": "=IF(ISBLANK(J26),0,J26)",
+   "O30": "=IF(ISBLANK(J26),0,J26)",
+   "K31": "=IF(ISBLANK(J26),0,J26)",
+   "L31": "=IF(ISBLANK(J26),0,J26)",
+   "M31": "=IF(ISBLANK(J26),0,J26)",
+   "N31": "=IF(ISBLANK(J26),0,J26)",
+   "O31": "=IF(ISBLANK(J26),0,J26)"
+  }
+ }
+}

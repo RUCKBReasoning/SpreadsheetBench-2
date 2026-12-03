@@ -54,7 +54,9 @@ dependencies = [
     "pydantic",
     "python-dotenv",
     "pydantic_settings",
-    "litellm",
+    # >=1.99: first release with Meta's `meta/` provider (muse-spark-1.3). Exact
+    # versions are pinned in uv.lock; regenerate with `uv lock` when bumping.
+    "litellm>=1.99.0",
     "GitPython",
     "ghapi",
     "swe-rex>=1.4.0",
@@ -67,6 +69,15 @@ dependencies = [
 sweagent = "sweagent.run.run:main"
 
 [project.optional-dependencies]
+# Host-side evaluator (../evaluation): `uv sync --extra eval`.
+# openpyxl is pinned to the version inside the Docker image (3.0.x silently
+# destroys Excel data tables on save).
+eval = [
+    "openpyxl==3.1.5",
+    "tqdm",
+    "openai",
+    "Pillow",
+]
 dev = [
     "mike",
     "mkdocs-material",

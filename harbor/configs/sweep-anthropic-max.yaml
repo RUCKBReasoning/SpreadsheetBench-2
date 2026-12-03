@@ -1,0 +1,29 @@
+# Claude Code with Fable 5.1 / Opus 5.5 / Sonnet 5.5 at effort max, 1 attempt per task, on E2B.
+#
+#   PYTHONPATH=harbor uv run --env-file .env \
+#       harbor run -c harbor/configs/sweep-anthropic-max.yaml -y
+#
+# The agent sandbox reaches only the model APIs while the agent runs (task.toml [agent].allowed_hosts) and web
+# search is off; the verifier sandbox has no network. Claude Code authenticates with ANTHROPIC_API_KEY.
+# Trajectories: <trial>/agent/trajectory.json (ATIF).
+job_name: sweep-anthropic-max
+jobs_dir: jobs
+n_attempts: 1
+n_concurrent_trials: 200
+environment:
+  import_path: ssb_e2b:SSBE2BEnvironment
+datasets:
+- path: tasks
+agents:
+- name: claude-code
+  model_name: anthropic/claude-fable-5-1
+  model_api_key_name: ANTHROPIC_API_KEY
+  kwargs: {disable_web_search: true, reasoning_effort: max}
+- name: claude-code
+  model_name: anthropic/claude-opus-5-5
+  model_api_key_name: ANTHROPIC_API_KEY
+  kwargs: {disable_web_search: true, reasoning_effort: max}
+- name: claude-code
+  model_name: anthropic/claude-sonnet-5-5
+  model_api_key_name: ANTHROPIC_API_KEY
+  kwargs: {disable_web_search: true, reasoning_effort: max}

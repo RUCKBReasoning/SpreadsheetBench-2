@@ -1,0 +1,38 @@
+# Claude Code (prompt for Claude Code, harbor/ssb_claude_code.py) with Fable 5.1 / Opus 5.5 / Sonnet 5.5 at effort
+# max, 1 attempt per task, on the Google Sheets tasks (tasks-gsheets/), on local Docker: the same run as
+# sweep-anthropic-max-gsheets.yaml without E2B. Needs the images from harbor/build_local_images.sh, the logins and
+# SSB_DRIVE_PARENT (Running Code in the root README). Check the machine first: python harbor/ssb_docker.py --gsheets
+#
+#   PYTHONPATH=harbor uv run --env-file .env \
+#       harbor run -c harbor/configs/sweep-anthropic-max-gsheets-docker.yaml -y [-n <trials>]
+#
+# Each trial edits its own copy of the input Sheet, shared only with the agent account for the trial
+# (harbor/ssb_gsheets.py). While the agent runs its sandbox reaches the model APIs and the Sheets API only; the
+# verifier sandbox reaches only the Google APIs and reads the Sheets with the read-only grader login. On Docker the
+# network rules hold where the host kernel can enforce them (Linux, macOS); see harbor/ssb_docker.py for WSL 2.
+# Afterwards: uv run python -m gsheets cleanup --job jobs/<job>
+job_name: sweep-anthropic-max-gsheets-docker
+jobs_dir: jobs
+n_attempts: 1
+# A container is capped at 2 CPUs / 4 GB (task.toml). The limit is usually the Sheets API (60 reads per minute per
+# account): about 4 trials at once.
+n_concurrent_trials: 4
+environment:
+  import_path: ssb_gsheets:SSBSheetsDockerEnvironment
+  kwargs:
+    image: ssb-claude:gsheets
+datasets:
+- path: tasks-gsheets
+agents:
+- import_path: ssb_claude_code:SpreadsheetClaudeCode
+  model_name: anthropic/claude-fable-5-1
+  model_api_key_name: ANTHROPIC_API_KEY
+  kwargs: {disable_web_search: true, reasoning_effort: max}
+- import_path: ssb_claude_code:SpreadsheetClaudeCode
+  model_name: anthropic/claude-opus-5-5
+  model_api_key_name: ANTHROPIC_API_KEY
+  kwargs: {disable_web_search: true, reasoning_effort: max}
+- import_path: ssb_claude_code:SpreadsheetClaudeCode
+  model_name: anthropic/claude-sonnet-5-5
+  model_api_key_name: ANTHROPIC_API_KEY
+  kwargs: {disable_web_search: true, reasoning_effort: max}

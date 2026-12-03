@@ -4,22 +4,44 @@ import shutil
 import subprocess
 import time
 from pathlib import Path
-from tqdm import tqdm
+
+try:
+    from tqdm import tqdm
+except ImportError:  # e.g. inside the recalc Docker image, which has no tqdm
+    class tqdm:  # minimal no-op shim supporting the usage in this module
+        def __init__(self, *a, **k):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def update(self, *a, **k):
+            pass
+
+        @staticmethod
+        def write(msg, *a, **k):
+            print(msg)
 
 
 def find_libreoffice() -> str:
     """Locate the LibreOffice binary."""
+    # Check the .app bundle first on macOS — Homebrew's soffice symlink
+    # resolves to a wrapper script whose directory is NOT the real program
+    # dir, so we prefer the direct .app path.
     candidates = [
+        "/Applications/LibreOffice.app/Contents/MacOS/soffice",  # macOS
         "libreoffice",
         "soffice",
-        "/Applications/LibreOffice.app/Contents/MacOS/soffice",  # macOS
     ]
     for candidate in candidates:
+        if os.path.isfile(candidate):
+            return candidate
         path = shutil.which(candidate)
         if path:
             return path
-        if os.path.isfile(candidate):
-            return candidate
     return None
 
 
@@ -39,17 +61,35 @@ def _find_libreoffice_program_dir() -> str:
 
 LIBREOFFICE_PROGRAM_DIR = _find_libreoffice_program_dir()
 
+# The UNO port, and a private LibreOffice profile, for one of several services running at once in one
+# container (recalc.py, SSB_RECALC_PARALLEL); unset, the single service on port 2002 with the default profile.
+UNO_PORT = int(os.environ.get("SSB_UNO_PORT", "2002"))
+UNO_PROFILE = os.environ.get("SSB_UNO_PROFILE")
+
+# Full-recalc passes per workbook (see batch_open_files): repeated until no value moves by more than CALC_TOL
+# (relative, absolute below 1) between checks CALC_CHECK_EVERY passes apart, at most CALC_PASSES. A circular model
+# moves about one damped step per pass (Debugging 10: x -0.94 per pass); the slowest public workbooks settle after
+# 320 passes, so the cap leaves 3x headroom.
+# Overrides: SSB_CALC_PASSES, SSB_CALC_TOL, SSB_CALC_CHECK_EVERY.
+CALC_PASSES = int(os.environ.get("SSB_CALC_PASSES", "1000"))
+CALC_TOL = float(os.environ.get("SSB_CALC_TOL", "1e-7"))
+CALC_CHECK_EVERY = int(os.environ.get("SSB_CALC_CHECK_EVERY", "10"))
+
 # Global variable to hold the LibreOffice process
 _libreoffice_process = None
 
 
 def _env_for_lo_python() -> dict:
     env = os.environ.copy()
-    env["PYTHONPATH"] = f"{LIBREOFFICE_PROGRAM_DIR}:" + env.get("PYTHONPATH", "")
+    env["PYTHONPATH"] = LIBREOFFICE_PROGRAM_DIR + os.pathsep + env.get("PYTHONPATH", "")
     env["UNO_PATH"] = LIBREOFFICE_PROGRAM_DIR
-    env["URE_BOOTSTRAP"] = (
-        f"vnd.sun.star.pathname:{LIBREOFFICE_PROGRAM_DIR}/fundamentalrc"
-    )
+    # macOS .app bundles put fundamentalrc in Contents/Resources/, not next to soffice; Windows calls it fundamental.ini
+    fundamentalrc = os.path.join(LIBREOFFICE_PROGRAM_DIR, "fundamentalrc")
+    for alt in (os.path.join(LIBREOFFICE_PROGRAM_DIR, "..", "Resources", "fundamentalrc"),
+                os.path.join(LIBREOFFICE_PROGRAM_DIR, "fundamental.ini")):
+        if not os.path.exists(fundamentalrc) and os.path.exists(alt):
+            fundamentalrc = alt
+    env["URE_BOOTSTRAP"] = f"vnd.sun.star.pathname:{fundamentalrc}"
     return env
 
 
@@ -59,7 +99,10 @@ def _lo_python() -> str:
     The standalone (tarball) install ships its own `program/python`;
     the system package relies on the system python3 instead.
     """
-    # Try bundled Python (Windows uses python.exe)
+    # Try bundled Python (Windows uses python.exe). NOTE: the macOS .app bundle's
+    # Contents/Resources/python is deliberately NOT used — bootstrapping the
+    # LibreOffice runtime through it on the host coincided with a WindowServer
+    # watchdog kernel panic (2026-09-04). Do host UNO work inside Docker instead.
     for bundled_name in ["python", "python.exe"]:
         bundled = os.path.join(LIBREOFFICE_PROGRAM_DIR, bundled_name)
         if os.path.isfile(bundled) and os.access(bundled, os.X_OK):
@@ -74,14 +117,14 @@ def _soffice_bin() -> str:
 
 def _check_service_ready() -> bool:
     """Check whether the LibreOffice UNO service is ready."""
-    check_code = '''
+    check_code = f'''
 import uno
 try:
     local_context = uno.getComponentContext()
     resolver = local_context.ServiceManager.createInstanceWithContext(
         "com.sun.star.bridge.UnoUrlResolver", local_context
     )
-    resolver.resolve("uno:socket,host=localhost,port=2002;urp;StarOffice.ComponentContext")
+    resolver.resolve("uno:socket,host=localhost,port={UNO_PORT};urp;StarOffice.ComponentContext")
     print("OK")
 except:
     print("FAIL")
@@ -121,10 +164,12 @@ def start_libreoffice_service() -> bool:
     cmd = [
         soffice,
         "--headless",
-        "--accept=socket,host=127.0.0.1,port=2002;urp;",
+        f"--accept=socket,host=127.0.0.1,port={UNO_PORT};urp;",
         "--norestore",
         "--nofirststartwizard"
     ]
+    if UNO_PROFILE:
+        cmd.insert(2, f"-env:UserInstallation=file://{UNO_PROFILE}")
 
     try:
         _libreoffice_process = subprocess.Popen(
@@ -190,21 +235,102 @@ import uno
 import json
 import sys
 from com.sun.star.beans import PropertyValue
+sys.path.insert(0, {os.path.dirname(os.path.abspath(__file__))!r})
+import datatables
+
+def _snapshot(doc):
+    out = []
+    for i in range(doc.Sheets.Count):
+        sh = doc.Sheets.getByIndex(i)
+        cur = sh.createCursor()
+        cur.gotoEndOfUsedArea(False)
+        a = cur.RangeAddress
+        out.append(sh.getCellRangeByPosition(0, 0, a.EndColumn, a.EndRow).getDataArray())
+    return out
+
+def _settled(prev, cur):
+    # Every value within CALC_TOL of the previous check (relative, absolute below 1). Exact equality is not enough:
+    # a converged circular model keeps flipping its last bits (~1e-14) forever.
+    if prev is None or len(prev) != len(cur):
+        return False
+    for sa, sb in zip(prev, cur):
+        if len(sa) != len(sb):
+            return False
+        for ra, rb in zip(sa, sb):
+            if ra == rb:
+                continue
+            if len(ra) != len(rb):
+                return False
+            for x, y in zip(ra, rb):
+                if x == y:
+                    continue
+                if not (isinstance(x, float) and isinstance(y, float)):
+                    return False
+                if abs(x - y) > {CALC_TOL} * max(1.0, abs(x), abs(y)):
+                    return False
+    return True
 
 def process_file(desktop, filename):
-    file_url = f"file://{{filename}}"
+    # Use UNO's path->URL converter, NOT f"file://{{filename}}": naive concat
+    # breaks on paths containing '#' (a URL fragment delimiter, e.g.
+    # "Excel Debugging Model #4/...") and spaces, yielding "type detection failed"
+    # and silently leaving the file un-recalced (uncached).
+    file_url = uno.systemPathToFileUrl(filename)
     temp_output = filename + ".tmp.xlsx"
-    temp_output_url = f"file://{{temp_output}}"
+    temp_output_url = uno.systemPathToFileUrl(temp_output)
 
     try:
+        tables = datatables.detach(filename)  # the copy loads without table formulas; see datatables.py
         doc = desktop.loadComponentFromURL(file_url, "_blank", 0, ())
         if doc:
-            # Enable iterative calculation
+            # Enable iterative calculation. Use a high iteration count + tight
+            # epsilon (the financial models' own calcPr specifies iterateCount=1000)
+            # so circular chains (LBO debt schedule, IRR) converge to the same
+            # fixed point Excel reaches — otherwise LibreOffice stops short and the
+            # circular cells drift from the golden.
             doc.IsIterationEnabled = True
-            doc.IterationCount = 100
-            doc.IterationEpsilon = 0.0001
+            doc.IterationCount = 1000
+            doc.IterationEpsilon = 0.0000001
 
-            doc.calculateAll()
+            # Recalculate until the values settle. Every copy starts WITHOUT cached
+            # values (recalc.py strips them, as agent outputs written by openpyxl
+            # have none). LibreOffice moves a circular model about one damped step
+            # per calculateAll, whatever IterationCount says, so the passes do the
+            # converging. Checks: after passes 1-3 (a stable model, e.g. a large
+            # one at ~1 min per pass, stops after 2), then every CALC_CHECK_EVERY
+            # passes (a check reads every sheet, so not after each 0.1 s pass).
+            # Unsettled after CALC_PASSES: reported as an error, never compared.
+            def _settle():
+                prev, n = None, 0
+                while n < {CALC_PASSES}:
+                    doc.calculateAll()
+                    n += 1
+                    if n <= 3 or n % {CALC_CHECK_EVERY} == 0:
+                        cur = _snapshot(doc)
+                        if n >= 2 and _settled(prev, cur):
+                            return n, True
+                        prev = cur
+                return n, False
+
+            n, settled = _settle()
+            print(f"PASSES {{n}} {{'settled' if settled else 'unsettled'}} {{filename}}")
+            sys.stdout.flush()
+            if not settled:
+                doc.close(True)
+                return ("FAIL", f"values still moving after {{n}} recalculation passes (tolerance {CALC_TOL})")
+            if tables:
+                # Excel what-if tables: LibreOffice's TABLE() is wrong and leaks the what-if values into
+                # ordinary cells (see datatables.py); compute them like Excel and store the bodies as constants.
+                # A model that settled after 2 passes does not iterate: one full calc per what-if step is enough.
+                before = _snapshot(doc)
+                results = datatables.compute(doc, tables, doc.calculateAll if n == 2 else _settle)
+                _settle()
+                if not _settled(before, _snapshot(doc)):
+                    print(f"WARN data-table inputs restored but the model did not return to its base values {{filename}}")
+                datatables.write(doc, results)
+                _settle()
+                print(f"DATATABLES {{len(results)}} cells in {{len(tables)}} table(s) {{filename}}")
+                sys.stdout.flush()
             save_props = [PropertyValue(Name="FilterName", Value="Calc MS Excel 2007 XML")]
             doc.storeToURL(temp_output_url, tuple(save_props))
             doc.close(True)
@@ -220,13 +346,13 @@ try:
     resolver = local_context.ServiceManager.createInstanceWithContext(
         "com.sun.star.bridge.UnoUrlResolver", local_context
     )
-    context = resolver.resolve("uno:socket,host=localhost,port=2002;urp;StarOffice.ComponentContext")
+    context = resolver.resolve("uno:socket,host=localhost,port={UNO_PORT};urp;StarOffice.ComponentContext")
     desktop = context.ServiceManager.createInstanceWithContext(
         "com.sun.star.frame.Desktop", context
     )
 
     # Read file list
-    with open("{files_json_path}", "r") as f:
+    with open({files_json_path!r}, "r") as f:
         files = json.load(f)
 
     # Process each file in batch
@@ -265,6 +391,9 @@ except Exception as e:
                 if not line:
                     continue
 
+                if line.startswith(("PASSES ", "DATATABLES ", "WARN ")):  # per-file recalc diagnostics
+                    tqdm.write("[recalc] " + line)
+                    continue
                 if line.startswith("INIT_FAIL"):
                     tqdm.write(f"Initialization failed: {line}")
                     break

@@ -1,0 +1,31 @@
+# Claude Code (prompt for Claude Code, harbor/ssb_claude_code.py) with Fable 5.1 / Opus 5.5 / Sonnet 5.5 at effort
+# max, 1 attempt per task, on the Google Sheets tasks (tasks-gsheets/), on E2B.
+#
+#   PYTHONPATH=harbor uv run --env-file .env \
+#       harbor run -c harbor/configs/sweep-anthropic-max-gsheets.yaml -y
+#
+# Each trial edits its own copy of the input Sheet, shared only with the agent account for the trial
+# (harbor/ssb_gsheets.py). While the agent runs its sandbox reaches the model APIs and the Sheets API only; the
+# verifier sandbox reaches only the Google APIs and reads the Sheets with the read-only grader login.
+# Afterwards: uv run python -m gsheets cleanup --job jobs/<job>
+job_name: sweep-anthropic-max-gsheets
+jobs_dir: jobs
+n_attempts: 1
+n_concurrent_trials: 20
+environment:
+  import_path: ssb_gsheets:SSBSheetsEnvironment
+datasets:
+- path: tasks-gsheets
+agents:
+- import_path: ssb_claude_code:SpreadsheetClaudeCode
+  model_name: anthropic/claude-fable-5-1
+  model_api_key_name: ANTHROPIC_API_KEY
+  kwargs: {disable_web_search: true, reasoning_effort: max}
+- import_path: ssb_claude_code:SpreadsheetClaudeCode
+  model_name: anthropic/claude-opus-5-5
+  model_api_key_name: ANTHROPIC_API_KEY
+  kwargs: {disable_web_search: true, reasoning_effort: max}
+- import_path: ssb_claude_code:SpreadsheetClaudeCode
+  model_name: anthropic/claude-sonnet-5-5
+  model_api_key_name: ANTHROPIC_API_KEY
+  kwargs: {disable_web_search: true, reasoning_effort: max}

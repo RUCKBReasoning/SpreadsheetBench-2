@@ -1,0 +1,19 @@
+# Oracle on Google Sheets (E2B): the solution picked by --ae SOLUTION=<name> (default: golden), graded by the real
+# Sheets verifier. Needs tasks-gsheets/ (make_tasks.py --target gsheets), the three logins and
+# SSB_DRIVE_PARENT in .env (Running Code in the root README).
+#
+#   PYTHONPATH=harbor uv run --env-file .env harbor run -c harbor/configs/oracle-gsheets.yaml -y \
+#       [--ae SOLUTION=unchanged] [--job-name oracle-gsheets-<solution>]
+#
+# golden must score 1 on every task; unchanged must score 0. Afterwards: uv run python -m gsheets cleanup --job jobs/<job>
+job_name: oracle-gsheets
+jobs_dir: jobs
+n_attempts: 1
+# Each trial makes a Drive copy and a permission at start; keep under the Drive API's per-user write rate.
+n_concurrent_trials: 20
+environment:
+  import_path: ssb_gsheets:SSBSheetsEnvironment
+datasets:
+- path: tasks-gsheets
+agents:
+- name: oracle

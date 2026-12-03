@@ -1,0 +1,22 @@
+# Oracle on Google Sheets with local Docker instead of E2B: no E2B key, any machine with Linux containers (Linux,
+# macOS, or Windows through WSL 2). Same tasks, same verifier as oracle-gsheets.yaml. Needs the local image
+# (harbor/build_local_images.sh), tasks-gsheets/, the logins and SSB_DRIVE_PARENT in .env (Running Code in the root README).
+#
+#   PYTHONPATH=harbor uv run --env-file .env harbor run -c harbor/configs/oracle-gsheets-docker.yaml -y \
+#       [--ae SOLUTION=unchanged] [--job-name oracle-gsheets-docker-<solution>] [-p tasks-gsheets -i '<task glob>']
+#
+# golden must score 1 on every task; unchanged must score 0. Afterwards: uv run python -m gsheets cleanup --job jobs/<job>
+job_name: oracle-gsheets-docker
+jobs_dir: jobs
+n_attempts: 1
+# Each trial runs two local containers (agent, then verifier) capped at 2 CPUs / 4 GB; the Sheets API (60 reads per
+# minute per account) is usually the limit.
+n_concurrent_trials: 4
+environment:
+  import_path: ssb_gsheets:SSBSheetsDockerEnvironment
+  kwargs:
+    image: spreadsheetbench-v2-gsheets:pinned
+datasets:
+- path: tasks-gsheets
+agents:
+- name: oracle

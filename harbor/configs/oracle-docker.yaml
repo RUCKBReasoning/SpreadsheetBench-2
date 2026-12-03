@@ -1,0 +1,22 @@
+# Oracle on local Docker instead of E2B: no E2B key, any machine with Linux containers (Linux, macOS, or Windows
+# through WSL 2). Same tasks, same verifier as oracle-e2b.yaml. Needs the local image (harbor/build_local_images.sh
+# --xlsx) and tasks/ (harbor/setup_tasks.sh --local). Check the machine first: python harbor/ssb_docker.py
+#
+#   PYTHONPATH=harbor uv run --env-file .env harbor run -c harbor/configs/oracle-docker.yaml -y \
+#       [--ae SOLUTION=edits|unchanged|blank-tables|swap-tables] [--job-name oracle-docker-<solution>] [-n <trials>]
+#
+# edits must score 1 on every task; formulas also, except where the golden's answer includes typed values.
+# unchanged, blank-tables and swap-tables must score 0.
+job_name: oracle-docker-formulas
+jobs_dir: jobs
+n_attempts: 1
+# A container is capped at 4 CPUs / 8 GB (task.toml) and uses up to ~3 GB; python harbor/ssb_docker.py suggests -n.
+n_concurrent_trials: 4
+environment:
+  import_path: ssb_docker:SSBDockerEnvironment
+  kwargs:
+    image: spreadsheetbench-v2:pinned
+datasets:
+- path: tasks
+agents:
+- name: oracle

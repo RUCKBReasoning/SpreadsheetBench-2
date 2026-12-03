@@ -1,0 +1,35 @@
+# Claude Code with Fable 5.1 / Opus 5.5 / Sonnet 5.5 at effort max, 1 attempt per task, on local Docker: the same
+# run as sweep-anthropic-max.yaml without E2B. Needs the local image and tasks/ (harbor/setup_tasks.sh --local).
+#
+#   PYTHONPATH=harbor uv run --env-file .env \
+#       harbor run -c harbor/configs/sweep-anthropic-max-docker.yaml -y [-n <trials>]
+#
+# The agent sandbox reaches only the model APIs while the agent runs (task.toml [agent].allowed_hosts) and web
+# search is off; the verifier sandbox has no network. On Docker that holds where the host kernel can enforce it
+# (Linux, macOS); on WSL 2's stock kernel the run stops, unless SSB_DOCKER_PUBLIC_NETWORK=1 opens the network for
+# every phase (tests only: harbor/ssb_docker.py). Claude Code authenticates with ANTHROPIC_API_KEY.
+# Trajectories: <trial>/agent/trajectory.json (ATIF).
+job_name: sweep-anthropic-max-docker
+jobs_dir: jobs
+n_attempts: 1
+# A container is capped at 4 CPUs / 8 GB (task.toml) and uses up to ~3 GB; python harbor/ssb_docker.py suggests -n.
+n_concurrent_trials: 4
+environment:
+  import_path: ssb_docker:SSBDockerEnvironment
+  kwargs:
+    image: ssb-claude:xlsx
+datasets:
+- path: tasks
+agents:
+- import_path: ssb_claude_code:PreinstalledClaudeCode
+  model_name: anthropic/claude-fable-5-1
+  model_api_key_name: ANTHROPIC_API_KEY
+  kwargs: {disable_web_search: true, reasoning_effort: max}
+- import_path: ssb_claude_code:PreinstalledClaudeCode
+  model_name: anthropic/claude-opus-5-5
+  model_api_key_name: ANTHROPIC_API_KEY
+  kwargs: {disable_web_search: true, reasoning_effort: max}
+- import_path: ssb_claude_code:PreinstalledClaudeCode
+  model_name: anthropic/claude-sonnet-5-5
+  model_api_key_name: ANTHROPIC_API_KEY
+  kwargs: {disable_web_search: true, reasoning_effort: max}

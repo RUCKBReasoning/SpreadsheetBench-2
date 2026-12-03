@@ -14,7 +14,24 @@ keys*.cfg
 .vscode/
 .claude/
 .cursor/
-data/
 results/
 trajectories/
 output_excel/
+.venv/
+tasks/
+INPUT_DATA/
+jobs/
+.cache/
+
+tasks-excel/
+
+# Google Sheets runs: the OAuth client and login tokens (python -m gsheets login), conversion runs.
+.secrets/
+convert_out/
+tasks-gsheets/
+# Local manifests of Sheets converted here (the published Sheets are listed in the dataset's google_sheets.json).
+gsheets/manifest/
+tasks-*/
+# Optional private grader files for local comparison tests.
+private_scripts/
+**/private_scripts/

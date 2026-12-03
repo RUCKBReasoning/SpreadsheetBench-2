@@ -1,0 +1,33 @@
+{
+ "DCF!J7:N11": {
+  "status": "rewritten",
+  "approach": "model route: model cell I6 (=C24) independent of inputs; every cell =IF(ISBLANK(I6),0,I6)",
+  "cells": {
+   "J7": "=IF(ISBLANK(I6),0,I6)",
+   "K7": "=IF(ISBLANK(I6),0,I6)",
+   "L7": "=IF(ISBLANK(I6),0,I6)",
+   "M7": "=IF(ISBLANK(I6),0,I6)",
+   "N7": "=IF(ISBLANK(I6),0,I6)",
+   "J8": "=IF(ISBLANK(I6),0,I6)",
+   "K8": "=IF(ISBLANK(I6),0,I6)",
+   "L8": "=IF(ISBLANK(I6),0,I6)",
+   "M8": "=IF(ISBLANK(I6),0,I6)",
+   "N8": "=IF(ISBLANK(I6),0,I6)",
+   "J9": "=IF(ISBLANK(I6),0,I6)",
+   "K9": "=IF(ISBLANK(I6),0,I6)",
+   "L9": "=IF(ISBLANK(I6),0,I6)",
+   "M9": "=IF(ISBLANK(I6),0,I6)",
+   "N9": "=IF(ISBLANK(I6),0,I6)",
+   "J10": "=IF(ISBLANK(I6),0,I6)",
+   "K10": "=IF(ISBLANK(I6),0,I6)",
+   "L10": "=IF(ISBLANK(I6),0,I6)",
+   "M10": "=IF(ISBLANK(I6),0,I6)",
+   "N10": "=IF(ISBLANK(I6),0,I6)",
+   "J11": "=IF(ISBLANK(I6),0,I6)",
+   "K11": "=IF(ISBLANK(I6),0,I6)",
+   "L11": "=IF(ISBLANK(I6),0,I6)",
+   "M11": "=IF(ISBLANK(I6),0,I6)",
+   "N11": "=IF(ISBLANK(I6),0,I6)"
+  }
+ }
+}

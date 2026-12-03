@@ -1,0 +1,6 @@
+# Files that run inside the Linux images and sandboxes keep LF line ends in every checkout (a Windows checkout with
+# core.autocrlf would otherwise give them CRLF, which bash and shebangs reject).
+*.sh                     text eol=lf
+*.Dockerfile             text eol=lf
+SWE-agent/tools/*/bin/*  text eol=lf
+*.xlsx                   binary

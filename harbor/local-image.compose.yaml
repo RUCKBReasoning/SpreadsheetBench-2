@@ -1,0 +1,3 @@
+services:
+  main:
+    image: ${PREBUILT_IMAGE_NAME:?Select a prebuilt local image}

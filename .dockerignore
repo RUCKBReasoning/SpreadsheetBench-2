@@ -1,0 +1,25 @@
+# The Dockerfiles copy only the agent's tools (and gsheets/ for the Sheets image); keep the build context small.
+# The grader never goes into an image: it ships with each task, in tests/eval/.
+evaluation
+.git
+data
+results
+trajectories
+**/output_excel
+**/__pycache__
+INPUT_DATA
+tasks
+tasks-excel
+tasks-gsheets
+# Never in an image: login tokens, local manifests (they name the golden Sheets), the conversion's fix rows and
+# accepted differences (they describe the workbooks), private grader files.
+.secrets
+.env
+*.env
+.cache
+gsheets/manifest
+gsheets/pipeline/fixes
+**/private_scripts
+convert_out
+.venv
+jobs

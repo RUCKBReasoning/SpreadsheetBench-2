@@ -1,0 +1,17 @@
+# mini-swe-agent config for SpreadsheetBench tasks (harbor/ssb_mini_swe_agent.py), layered on mini-swe-agent's
+# packaged mini.yaml by Harbor (-c mini -c this). The prompt is the benchmark's SWE-agent prompt
+# (SWE-agent/config/spreadsheet.yaml) with its two SWE-agent tools replaced: mini-swe-agent has only bash, so the
+# spreadsheet is inspected with python3/openpyxl, and the run ends with mini-swe-agent's submit command.
+# The wrapper renders the task text from the task's instruction.md; instance_template only passes it through.
+# Limits: 50 model calls (the benchmark's per_instance_call_limit), $30 per task (set by the wrapper as Harbor's
+# --cost-limit, which overrides cost_limit here), and the task's 3 hours of wall clock.
+agent:
+  system_template: |
+    You are a helpful Spreadsheet Automation Engineer that interacts with a computer shell to solve data tasks.
+  instance_template: |
+    {{task}}
+  step_limit: 50
+  wall_time_limit_seconds: 10500  # the task stops the agent at 3 h (10800 s); this lets it end and save first
+  cost_limit: 30.0
+environment:
+  timeout: 60

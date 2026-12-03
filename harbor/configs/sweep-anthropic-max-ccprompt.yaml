@@ -1,0 +1,28 @@
+# The second attempt of the Claude Code sweep: Fable 5.1 / Opus 5.5 / Sonnet 5.5 at effort max, 1 attempt per task,
+# on E2B, with the prompt written for Claude Code (harbor/ssb_claude_code.py) instead of SWE-agent's instance template.
+#
+#   PYTHONPATH=harbor uv run --env-file .env \
+#       harbor run -c harbor/configs/sweep-anthropic-max-ccprompt.yaml -y
+#
+# Same tasks, isolation and grading as sweep-anthropic-max.yaml.
+job_name: sweep-anthropic-max-ccprompt
+jobs_dir: jobs
+n_attempts: 1
+n_concurrent_trials: 200
+environment:
+  import_path: ssb_e2b:SSBE2BEnvironment
+datasets:
+- path: tasks
+agents:
+- import_path: ssb_claude_code:SpreadsheetClaudeCode
+  model_name: anthropic/claude-fable-5-1
+  model_api_key_name: ANTHROPIC_API_KEY
+  kwargs: {disable_web_search: true, reasoning_effort: max}
+- import_path: ssb_claude_code:SpreadsheetClaudeCode
+  model_name: anthropic/claude-opus-5-5
+  model_api_key_name: ANTHROPIC_API_KEY
+  kwargs: {disable_web_search: true, reasoning_effort: max}
+- import_path: ssb_claude_code:SpreadsheetClaudeCode
+  model_name: anthropic/claude-sonnet-5-5
+  model_api_key_name: ANTHROPIC_API_KEY
+  kwargs: {disable_web_search: true, reasoning_effort: max}

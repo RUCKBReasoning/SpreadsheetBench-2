@@ -1,0 +1,30 @@
+# mini-swe-agent with Fable 5.2 / Opus 5.5 / Sonnet 5.5 at effort xhigh, 1 attempt per task, on E2B.
+#
+#   PYTHONPATH=harbor uv run --env-file .env \
+#       harbor run -c harbor/configs/sweep-anthropic-mini-swe-agent.yaml -y
+#
+# Harbor's built-in mini-swe-agent (pinned 2.4.6) with the benchmark's spreadsheet prompt (harbor/ssb_mini_swe_agent.py,
+# harbor/configs/mini-swe-agent-spreadsheet.yaml). Limits: 50 model calls, $30 per task, the task's 3-hour wall clock.
+# The agent sandbox reaches only the model APIs while the agent runs; the verifier sandbox has no network.
+# Trajectories: <trial>/agent/trajectory.json (ATIF) and mini-swe-agent.trajectory.json.
+job_name: sweep-anthropic-mini-swe-agent
+jobs_dir: jobs
+n_attempts: 1
+n_concurrent_trials: 200
+environment:
+  import_path: ssb_e2b:SSBE2BEnvironment
+datasets:
+- path: tasks
+agents:
+- import_path: ssb_mini_swe_agent:SpreadsheetMiniSweAgent
+  model_name: anthropic/claude-fable-5-2
+  model_api_key_name: ANTHROPIC_API_KEY
+  kwargs: {reasoning_effort: xhigh}
+- import_path: ssb_mini_swe_agent:SpreadsheetMiniSweAgent
+  model_name: anthropic/claude-opus-5-5
+  model_api_key_name: ANTHROPIC_API_KEY
+  kwargs: {reasoning_effort: xhigh}
+- import_path: ssb_mini_swe_agent:SpreadsheetMiniSweAgent
+  model_name: anthropic/claude-sonnet-5-5
+  model_api_key_name: ANTHROPIC_API_KEY
+  kwargs: {reasoning_effort: xhigh}
