@@ -48,7 +48,7 @@ The default workflow runs mini-SWE-agent on the **Verified** XLSX release with l
 
 ### 1. Download and extract the data manually
 
-Download the Verified release and extract its category folders directly into `INPUT_DATA/spreadsheetbench-2-verified/`. If you already have the extracted dataset, copy the category folders here. [Verified dataset files](https://huggingface.co/datasets/SSB-2-Verified/spreadsheetbench-v2-verified/tree/main)
+Download the Verified release and extract its category folders directly into `INPUT_DATA/spreadsheetbench-2-verified/`. If you already have the extracted dataset, copy the category folders here. [SpreadsheetBench 2 dataset](https://huggingface.co/datasets/KAKA22/SpreadsheetBench-v2)
 
 ```text
 INPUT_DATA/spreadsheetbench-2-verified/
@@ -64,6 +64,8 @@ INPUT_DATA/spreadsheetbench-2-verified/
 ```
 
 Each `dataset.json` contains an array of tasks. Each row supplies `id`, `instruction`, `spreadsheet_path` (input workbook), `golden_response_path` (reference workbook), and `answer_position` (cells to grade). Workbook paths are relative to the category folder. Task preparation reads the local release without a Hugging Face token. If it finds no `<category>/dataset.json`, it stops and shows the expected path.
+
+> **Custom data directory.** In `harbor/setup_tasks.sh`, set `data_root` to the absolute path containing the category folders, for example `data_root="/datasets/ssb2"` if your file is `/datasets/ssb2/Template/dataset.json`. The script uses this variable for its initial check. Add `--data-root "$data_root"` to the `make_tasks.py` call for your workflow so it packs the same data. For E2B XLSX runs, also pass it to `recalc_e2b.py`. For Google Sheets imports or conversions, pass it to `gsheets manifest import-dataset` or `gsheets convert` as applicable.
 
 ### 2. Install the tools and build the images
 
